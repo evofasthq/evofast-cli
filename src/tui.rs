@@ -1955,7 +1955,9 @@ impl App {
                 Span::styled("ACCOUNT  ", Style::default().fg(theme::DIM)),
                 Span::styled(
                     session.email.clone(),
-                    Style::default().fg(theme::INK).add_modifier(Modifier::BOLD),
+                    Style::default()
+                        .fg(theme::TEXT)
+                        .add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(
                     format!("  ·  {}", session.account_name),
@@ -1966,7 +1968,9 @@ impl App {
                 Span::styled("BALANCE  ", Style::default().fg(theme::DIM)),
                 Span::styled(
                     display,
-                    Style::default().fg(theme::INK).add_modifier(Modifier::BOLD),
+                    Style::default()
+                        .fg(theme::TEXT)
+                        .add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(
                     format!(
@@ -2050,6 +2054,28 @@ impl App {
         ];
         frame.render_widget(Paragraph::new(Text::from(usage_lines)), rows[1]);
 
+        let mut tokens_by_model: std::collections::HashMap<String, Option<i64>> =
+            std::collections::HashMap::new();
+        let mut cost_by_model: std::collections::HashMap<String, Option<String>> =
+            std::collections::HashMap::new();
+        if let Some(list) = self
+            .breakdown
+            .as_ref()
+            .and_then(|value| value["by_model"].as_array())
+        {
+            for model in list {
+                if let Some(id) = model["model"].as_str() {
+                    tokens_by_model.insert(
+                        id.to_owned(),
+                        model["recorded_tokens"]["total_tokens"].as_i64(),
+                    );
+                    cost_by_model.insert(
+                        id.to_owned(),
+                        model["cost_micros"].as_str().map(str::to_owned),
+                    );
+                }
+            }
+        }
         let models = usage["by_model"].as_array().cloned().unwrap_or_default();
         if models.is_empty() {
             frame.render_widget(
