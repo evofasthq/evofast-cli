@@ -112,6 +112,19 @@ impl CloudSession {
         self.get("/api/v1/billing/topup/balance")
     }
 
+    /// Revoke this session server-side. Cloud requires a same-origin Origin
+    /// header on logout even when the caller is not a browser.
+    pub fn logout(&self) -> Result<()> {
+        let url = format!("{}/api/v1/session/logout", self.origin);
+        self.agent
+            .post(&url)
+            .header("Cookie", format!("{}={}", self.cookie_name(), self.token))
+            .header("Origin", &self.origin)
+            .send_empty()
+            .map_err(cloud_error)?;
+        Ok(())
+    }
+
     pub fn usage(&self, days: u32) -> Result<serde_json::Value> {
         self.get(&format!("/api/v1/usage/overview?days={days}"))
     }

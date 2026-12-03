@@ -340,9 +340,19 @@ fn respond(stream: &mut std::net::TcpStream, status: u16, message: &str) {
 
 fn logout() -> Result<()> {
     let mut store = Store::load()?;
+    if store.session_token.is_some() {
+        match cloud_client(&store).and_then(|client| client.logout()) {
+            Ok(()) => println!("Cloud session revoked."),
+            Err(error) => eprintln!(
+                "Warning: could not revoke the Cloud session ({error:#}). The local token will still be removed."
+            ),
+        }
+    }
     store.clear_key()?;
     store.clear_session()?;
-    println!("Stored API key and Cloud session removed. CLI configurations already written are unchanged.");
+    println!(
+        "Stored API key and Cloud session removed. CLI configurations already written are unchanged."
+    );
     Ok(())
 }
 
