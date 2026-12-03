@@ -145,6 +145,7 @@ impl CloudSession {
             .agent
             .post(&url)
             .header("Cookie", format!("{}={}", self.cookie_name(), self.token))
+            .header("Origin", &self.origin)
             .header("Accept", "application/json")
             .header("Content-Type", "application/json")
             .send_json(body)

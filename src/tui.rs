@@ -1850,6 +1850,10 @@ impl App {
                     Style::default().fg(theme::TEXT),
                 ),
             ]),
+            Line::from(Span::styled(
+                "  Run `evofast login` for browser OAuth and Cloud account access.",
+                Style::default().fg(theme::DIM),
+            )),
             Line::from(""),
             Line::from(Span::styled(
                 "DATA",
