@@ -203,3 +203,7 @@ scripts/          npm package generator
   backup retained for manual recovery.
 - The backup directory contains the previous config contents, including any
   secrets those files already held. Treat it as sensitive.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

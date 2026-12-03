@@ -4,8 +4,8 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
 description = "Evofast terminal console and coding-CLI configuration manager"
-license = "UNLICENSED"
-repository = "https://github.com/evofast/evofast-cli"
+license = "MIT"
+repository = "https://github.com/evofasthq/evofast-cli"
 default-run = "evofast"
 
 [[bin]]

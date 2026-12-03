@@ -57,7 +57,7 @@ const outRoot = path.resolve(ROOT, args.out || path.join("dist", "npm"));
 
 const repository = {
   type: "git",
-  url: "git+https://github.com/evofast/evofast-cli.git",
+  url: "git+https://github.com/evofasthq/evofast-cli.git",
 };
 
 function writeJson(file, value) {
@@ -86,6 +86,10 @@ function buildMain() {
   if (fs.existsSync(rootReadme)) {
     fs.copyFileSync(rootReadme, path.join(destination, "README.md"));
   }
+  const rootLicense = path.join(ROOT, "LICENSE");
+  if (fs.existsSync(rootLicense)) {
+    fs.copyFileSync(rootLicense, path.join(destination, "LICENSE"));
+  }
   console.log(`built ${manifest.name}@${version} in ${destination}`);
 }
 
@@ -108,7 +112,7 @@ function buildPlatform(target, binary) {
     name: spec.name,
     version,
     description: `Native evofast binary for ${spec.os}/${spec.cpu}`,
-    license: "UNLICENSED",
+    license: "MIT",
     repository,
     os: [spec.os],
     cpu: [spec.cpu],
@@ -116,8 +120,12 @@ function buildPlatform(target, binary) {
     preferUnplugged: true,
     publishConfig: { access: "public", provenance: true },
   };
+  const rootLicense = path.join(ROOT, "LICENSE");
+  if (fs.existsSync(rootLicense)) {
+    fs.copyFileSync(rootLicense, path.join(destination, "LICENSE"));
+  }
   writeJson(path.join(destination, "package.json"), manifest);
-  console.log(`built ${spec.name}@${version} in ${destination}`);
+  console.log(`built  in `);
 }
 
 if (mode === "main" || mode === "all") buildMain();

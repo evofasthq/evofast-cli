@@ -2,10 +2,10 @@
   "name": "evofast",
   "version": "0.1.0",
   "description": "Evofast CLI: configure coding agents and inspect Cloud usage",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/evofast/evofast-cli.git"
+    "url": "git+https://github.com/evofasthq/evofast-cli.git"
   },
   "bin": {
     "evofast": "bin/evofast.js"
