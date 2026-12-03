@@ -1,4 +1,5 @@
 mod api;
+mod cloud;
 mod config;
 mod logo;
 mod manager;
@@ -7,14 +8,17 @@ mod theme;
 mod tools;
 mod tui;
 
-use std::io::{self, IsTerminal, Write};
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
 use clap::{Parser, Subcommand};
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
-use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 
 use crate::api::ApiClient;
+use crate::cloud::CloudSession;
 use crate::config::{normalise_base_url, Store};
 use crate::model::{ModelInfo, Settings};
 use crate::tools::ToolKind;
@@ -44,17 +48,35 @@ enum Command {
         #[arg(long, hide = true)]
         screen: Option<String>,
     },
-    /// Verify and store an Evofast API key.
+    /// Sign in through Evofast Auth with the browser (OIDC via Cloud).
     Login {
-        /// API key. Omit to enter it without echo.
-        #[arg(long)]
-        key: Option<String>,
+        /// Store an API key instead of starting the browser OAuth flow.
+        #[arg(long = "api-key", alias = "key", hide_short_help = false)]
+        api_key: Option<String>,
         /// Override the inference base URL.
         #[arg(long)]
         base_url: Option<String>,
+        /// Print the sign-in URL and wait instead of opening a browser.
+        #[arg(long)]
+        no_browser: bool,
     },
-    /// Remove the stored API key.
+    /// Remove the stored API key and Cloud session.
     Logout,
+    /// Show the Cloud account behind the current OAuth session.
+    Session {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Manage Cloud API keys (requires `evofast login`).
+    Keys {
+        #[command(subcommand)]
+        action: Option<KeysAction>,
+    },
+    /// Show the Cloud USD credit balance.
+    Balance {
+        #[arg(long)]
+        json: bool,
+    },
     /// List the models this key can use.
     Models {
         /// Filter by model id or provider.
@@ -99,6 +121,27 @@ enum Command {
 }
 
 #[derive(Subcommand)]
+enum KeysAction {
+    /// List keys.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Create a key and print its secret once.
+    Create {
+        name: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Revoke a key by id.
+    Revoke {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum ConfigAction {
     /// Set a value: base-url or api-key.
     Set { key: String, value: String },
@@ -124,8 +167,15 @@ fn run() -> Result<()> {
         Command::Tui {
             snapshot: false, ..
         } => tui::run(Store::load()?),
-        Command::Login { key, base_url } => login(key, base_url),
+        Command::Login {
+            api_key,
+            base_url,
+            no_browser,
+        } => login(api_key, base_url, no_browser),
         Command::Logout => logout(),
+        Command::Session { json } => session(json),
+        Command::Keys { action } => keys(action),
+        Command::Balance { json } => balance(json),
         Command::Models { filter, json } => models(filter, json),
         Command::Status { json } => status(json),
         Command::Setup {
@@ -140,15 +190,18 @@ fn run() -> Result<()> {
     }
 }
 
-fn login(key: Option<String>, base_url: Option<String>) -> Result<()> {
+fn login(api_key: Option<String>, base_url: Option<String>, no_browser: bool) -> Result<()> {
     let mut store = Store::load()?;
     if let Some(base_url) = base_url {
         store.base_url = normalise_base_url(&base_url)?;
     }
-    let key = match key {
-        Some(key) => key,
-        None => prompt_secret("Evofast API key: ")?,
-    };
+    if let Some(key) = api_key {
+        return login_api_key(&mut store, key);
+    }
+    oauth_login(&mut store, no_browser)
+}
+
+fn login_api_key(store: &mut Store, key: String) -> Result<()> {
     let client = ApiClient::new(&store.base_url, &key)?;
     let models = client
         .models()
@@ -156,7 +209,7 @@ fn login(key: Option<String>, base_url: Option<String>) -> Result<()> {
     store.api_key = Some(key.trim().to_owned());
     store.save()?;
     println!(
-        "Signed in. {} models available at {}.",
+        "Signed in with an API key. {} models available at {}.",
         models.len(),
         store.base_url
     );
@@ -164,11 +217,244 @@ fn login(key: Option<String>, base_url: Option<String>) -> Result<()> {
     Ok(())
 }
 
+fn oauth_login(store: &mut Store, no_browser: bool) -> Result<()> {
+    let origin = cloud::origin_for(&store.base_url)?;
+    if !cloud::cli_login_supported(&origin) {
+        bail!(
+            "This Cloud deployment does not support CLI OAuth yet. Use `evofast login --api-key <KEY>` as a fallback."
+        );
+    }
+    let listener =
+        TcpListener::bind(("127.0.0.1", 0)).context("Could not open a loopback listener.")?;
+    listener.set_nonblocking(true)?;
+    let port = listener.local_addr()?.port();
+    let mut bytes = [0_u8; 32];
+    getrandom::fill(&mut bytes)
+        .map_err(|error| anyhow::anyhow!("Could not generate the OAuth state: {error}"))?;
+    let state = URL_SAFE_NO_PAD.encode(bytes);
+    let redirect = format!("http://127.0.0.1:{port}/callback");
+    let mut url = url::Url::parse(&format!("{origin}/api/v1/auth/evofast"))?;
+    url.query_pairs_mut()
+        .append_pair("cli_redirect", &redirect)
+        .append_pair("cli_state", &state);
+
+    println!("Opening Evofast sign-in…");
+    if no_browser {
+        println!("{url}");
+    } else {
+        open::that(url.as_str()).context("Could not open the browser; rerun with --no-browser.")?;
+    }
+    println!("Waiting for the browser callback on {redirect} …");
+    let code = wait_for_callback(listener, &state, Duration::from_secs(180))?;
+    let token = cloud::exchange_code(&origin, &code)?;
+    let session = CloudSession::new(&origin, &token)?.session()?;
+    store.session_token = Some(token);
+    store.save()?;
+    println!("Signed in as {}.", session.email);
+    println!(
+        "Cloud session stored in {}.",
+        config::config_path().display()
+    );
+    Ok(())
+}
+
+fn wait_for_callback(listener: TcpListener, expected: &str, timeout: Duration) -> Result<String> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if Instant::now() >= deadline {
+            bail!("Timed out waiting for the browser sign-in. Run `evofast login` again.");
+        }
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                stream.set_read_timeout(Some(Duration::from_secs(2))).ok();
+                let mut buffer = [0_u8; 8192];
+                let read = stream.read(&mut buffer).unwrap_or(0);
+                let request = String::from_utf8_lossy(&buffer[..read]);
+                let target = request
+                    .lines()
+                    .next()
+                    .and_then(|line| line.split_whitespace().nth(1))
+                    .unwrap_or("/");
+                let parsed = url::Url::parse(&format!("http://127.0.0.1{target}")).ok();
+                if let Some(parsed) = parsed {
+                    if parsed.path() == "/callback" {
+                        let mut code = None;
+                        let mut state = None;
+                        for (key, value) in parsed.query_pairs() {
+                            match key.as_ref() {
+                                "code" if code.is_none() => code = Some(value.into_owned()),
+                                "state" if state.is_none() => state = Some(value.into_owned()),
+                                _ => {}
+                            }
+                        }
+                        if state.as_deref() != Some(expected) {
+                            respond(
+                                &mut stream,
+                                400,
+                                "Sign-in state did not match. Return to the terminal.",
+                            );
+                            continue;
+                        }
+                        if let Some(code) = code {
+                            respond(
+                                &mut stream,
+                                200,
+                                "Evofast sign-in complete. You can close this window.",
+                            );
+                            return Ok(code);
+                        }
+                        respond(&mut stream, 400, "The callback did not include a code.");
+                        continue;
+                    }
+                    respond(&mut stream, 404, "Not found.");
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(error) => return Err(error).context("Loopback listener failed."),
+        }
+    }
+}
+
+fn respond(stream: &mut std::net::TcpStream, status: u16, message: &str) {
+    let body = format!(
+        "<!doctype html><meta charset=\"utf-8\"><title>Evofast</title><body style=\"font-family:system-ui;background:#0b0d0c;color:#f5f7f2;padding:48px\"><h1>Evofast</h1><p>{message}</p></body>"
+    );
+    let _ = write!(
+        stream,
+        "HTTP/1.1 {status} OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        body.len(),
+        body
+    );
+}
+
 fn logout() -> Result<()> {
     let mut store = Store::load()?;
     store.clear_key()?;
-    println!("Stored API key removed. CLI configurations already written are unchanged.");
+    store.clear_session()?;
+    println!("Stored API key and Cloud session removed. CLI configurations already written are unchanged.");
     Ok(())
+}
+
+fn cloud_client(store: &Store) -> Result<CloudSession> {
+    let origin = cloud::origin_for(&store.base_url)?;
+    CloudSession::new(&origin, store.session()?)
+}
+
+fn session(json: bool) -> Result<()> {
+    let store = Store::load()?;
+    let session = cloud_client(&store)?.session()?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&session)?);
+    } else {
+        println!("account  {} ({})", session.account_name, session.account_id);
+        println!("email    {}", session.email);
+        println!("user     {}", session.user_id);
+        println!(
+            "inference {}",
+            if session.paid_inference {
+                "enabled"
+            } else {
+                "disabled"
+            }
+        );
+    }
+    Ok(())
+}
+
+fn keys(action: Option<KeysAction>) -> Result<()> {
+    let store = Store::load()?;
+    let client = cloud_client(&store)?;
+    match action.unwrap_or(KeysAction::List { json: false }) {
+        KeysAction::List { json } => {
+            let keys = client.keys()?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&keys)?);
+            } else if keys.is_empty() {
+                println!("No API keys.");
+            } else {
+                println!(
+                    "{:<38} {:<20} {:<10} {:<22} LAST USED",
+                    "ID", "NAME", "STATE", "CREATED"
+                );
+                for key in keys {
+                    let state = if key.revoked_at.is_some() {
+                        "revoked"
+                    } else if key
+                        .expires_at
+                        .as_deref()
+                        .is_some_and(|value| value < now_rfc3339().as_str())
+                    {
+                        "expired"
+                    } else {
+                        "active"
+                    };
+                    println!(
+                        "{:<38} {:<20} {:<10} {:<22} {}",
+                        key.id,
+                        truncate_text(&key.name, 20),
+                        state,
+                        key.created_at,
+                        key.last_used_at.unwrap_or_else(|| "-".to_owned())
+                    );
+                }
+            }
+        }
+        KeysAction::Create { name, json } => {
+            let created = client.create_key(&name)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&created)?);
+            } else {
+                println!("Created key {} ({}).", created.key.id, created.key.name);
+                println!("Secret (shown once): {}", created.secret);
+            }
+        }
+        KeysAction::Revoke { id, json } => {
+            let key = client.revoke_key(&id)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&key)?);
+            } else {
+                println!("Revoked key {}.", key.id);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn balance(json: bool) -> Result<()> {
+    let store = Store::load()?;
+    let value = cloud_client(&store)?.balance()?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&value)?);
+    } else if let Some(display) = value
+        .get("available_display")
+        .and_then(|value| value.as_str())
+    {
+        println!("available  {display}");
+        if let Some(micros) = value
+            .get("available_micros")
+            .and_then(|value| value.as_str())
+        {
+            println!("micros     {micros}");
+        }
+    } else {
+        println!("{}", serde_json::to_string_pretty(&value)?);
+    }
+    Ok(())
+}
+
+fn now_rfc3339() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+fn truncate_text(value: &str, width: usize) -> String {
+    if value.chars().count() <= width {
+        return value.to_owned();
+    }
+    let mut out: String = value.chars().take(width.saturating_sub(1)).collect();
+    out.push('…');
+    out
 }
 
 fn models(filter: Option<String>, json: bool) -> Result<()> {
@@ -245,6 +531,7 @@ fn status(json: bool) -> Result<()> {
     let store = Store::load()?;
     println!();
     println!("key     {}", store.masked_key());
+    println!("session {}", store.masked_session());
     println!("gateway {}", store.base_url);
     println!("backups {}", config::backups_dir().display());
     Ok(())
@@ -393,38 +680,4 @@ fn config_command(action: Option<ConfigAction>) -> Result<()> {
         }
     }
     Ok(())
-}
-
-fn prompt_secret(label: &str) -> Result<String> {
-    if !io::stdin().is_terminal() {
-        bail!("{label} requires an interactive terminal; pass --key instead.");
-    }
-    print!("{label}");
-    io::stdout().flush()?;
-    enable_raw_mode()?;
-    let mut value = String::new();
-    let result = loop {
-        match event::read()? {
-            Event::Key(key) if key.kind == KeyEventKind::Press => match key.code {
-                KeyCode::Enter => break Ok(value),
-                KeyCode::Esc => break Err(anyhow::anyhow!("Cancelled.")),
-                KeyCode::Backspace => {
-                    value.pop();
-                }
-                KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    break Err(anyhow::anyhow!("Cancelled."));
-                }
-                KeyCode::Char(character) if !character.is_control() => value.push(character),
-                _ => {}
-            },
-            _ => {}
-        }
-    };
-    disable_raw_mode()?;
-    println!();
-    let value = result?;
-    if value.trim().is_empty() {
-        bail!("An API key is required.");
-    }
-    Ok(value.trim().to_owned())
 }

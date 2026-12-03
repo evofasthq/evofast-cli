@@ -11,7 +11,10 @@ interface, API endpoints and credential model are Evofast's.
 
 ```
 evofast                 # animated Ratatui console
-evofast login           # verify and store an Evofast API key
+evofast login           # browser OIDC via Evofast Auth and Cloud
+evofast session         # Cloud account behind the OAuth session
+evofast keys list       # Cloud API keys (create, revoke)
+evofast balance         # Cloud credit balance
 evofast models          # catalogue from GET /v1/models + public pricing
 evofast setup claude --model evofast-coder --role sonnet=evofast-coder
 evofast status
@@ -64,16 +67,33 @@ what setup wrote; the backup is retained otherwise.
 | --- | --- |
 | `GET {base}/models` | Models available to the API key (`Authorization: Bearer evf_sk_…`) |
 | `GET {origin}/api/v1/models/pricing` | Public USD prices and catalog metadata, merged into the list |
+| `GET /api/v1/session` | Cloud account behind the OAuth session |
+| `GET|POST /api/v1/keys` | List or create Cloud API keys |
+| `POST /api/v1/keys/{id}/revoke` | Revoke a key |
+| `GET /api/v1/billing/topup/balance` | USD credit balance |
 
 The default base URL is `https://cloud.evofast.net/v1`. HTTPS is required;
 plain HTTP is accepted only for loopback during development. The key is sent
 only to the configured origin.
 
-This CLI does **not** implement a browser OAuth flow. Evofast API keys are
-created in the Cloud console and pasted into `evofast login` (or supplied with
-`--key` / `EVOFAST_API_KEY`), then verified against `GET /v1/models` before they
-are stored. The stored config is written with owner-only permissions where the
-OS supports it.
+`evofast login` performs the OAuth sign-in in the browser. The CLI opens a
+loopback listener, sends the browser to Cloud `GET /api/v1/auth/evofast` with
+`cli_redirect` and `cli_state`, and Cloud reuses its existing confidential OIDC
+client against the Evofast Auth issuer. After the callback Cloud redirects to
+the loopback listener with a one-time code; the CLI exchanges it at
+`POST /api/v1/auth/cli/exchange` for its own Cloud session. Cloud APIs are then
+called with that session cookie value, which gives access to the account, API
+keys, and billing endpoints.
+
+This needs a Cloud deployment that includes migration `0046_cli_login.sql` and
+the CLI exchange route. On an older deployment use `evofast login --api-key
+<KEY>` (or `EVOFAST_API_KEY`) as a fallback; API keys remain the credential for
+inference and are independent of the Cloud OAuth session. The stored config is
+written with owner-only permissions where the OS supports it.
+
+`--no-browser` prints the sign-in URL and waits for the callback, for SSH or
+remote sessions. `EVOFAST_SESSION_TOKEN` can supply a session token without
+writing it to disk.
 
 ## TUI
 

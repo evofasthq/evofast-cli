@@ -23,6 +23,7 @@ use ratatui::Frame;
 use ratatui::Terminal;
 
 use crate::api::ApiClient;
+use crate::cloud::{CloudSession, SessionInfo};
 use crate::config::{normalise_base_url, Store};
 use crate::logo;
 use crate::manager::{self, RestoreOutcome, SetupOutcome, ToolStatus};
@@ -134,6 +135,7 @@ impl SetupState {
 
 enum Msg {
     Models(Result<Vec<ModelInfo>, String>),
+    Session(Result<SessionInfo, String>),
     Setup(Result<SetupOutcome, String>),
     Restored(Result<RestoreOutcome, String>),
 }
@@ -147,6 +149,7 @@ pub struct App {
     models: Vec<ModelInfo>,
     models_loading: bool,
     models_error: Option<String>,
+    session: Option<SessionInfo>,
     pending_key: Option<String>,
     setup: SetupState,
     tool_idx: usize,
@@ -178,6 +181,7 @@ impl App {
             models: Vec::new(),
             models_loading: false,
             models_error: None,
+            session: None,
             pending_key: None,
             setup: SetupState::new(store.api_key.as_deref()),
             tool_idx: 0,
@@ -196,6 +200,9 @@ impl App {
         };
         if autoload && app.store.api_key.is_some() {
             app.request_models();
+        }
+        if autoload && app.store.session_token.is_some() {
+            app.request_session();
         }
         app
     }
@@ -334,6 +341,15 @@ impl App {
                     }
                 }
             }
+            Msg::Session(result) => match result {
+                Ok(session) => {
+                    self.session = Some(session);
+                }
+                Err(error) => {
+                    self.session = None;
+                    self.set_status(error, StatusKind::Error);
+                }
+            },
             Msg::Restored(result) => {
                 self.refresh_tools();
                 match result {
@@ -353,6 +369,22 @@ impl App {
                 }
             }
         }
+    }
+
+    fn request_session(&mut self) {
+        let Some(token) = self.store.session_token.clone() else {
+            return;
+        };
+        let Ok(origin) = crate::cloud::origin_for(&self.store.base_url) else {
+            return;
+        };
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let result = CloudSession::new(&origin, &token)
+                .and_then(|client| client.session())
+                .map_err(|error| format!("{error:#}"));
+            let _ = tx.send(Msg::Session(result));
+        });
     }
 
     fn refresh_async(&mut self) {
@@ -1095,6 +1127,11 @@ impl App {
         }
         frame.render_widget(Paragraph::new(Text::from(lines)), columns[0]);
 
+        let account = self
+            .session
+            .as_ref()
+            .map(|session| session.email.clone())
+            .unwrap_or_else(|| "not signed in".to_owned());
         let mut facts = vec![
             Line::from(Span::styled(
                 "SESSION",
@@ -1105,6 +1142,7 @@ impl App {
                 &self.store.masked_key(),
                 self.store.api_key.is_some(),
             ),
+            fact_line("account", &account, self.session.is_some()),
             fact_line(
                 "models",
                 &self.models.len().to_string(),
@@ -1794,6 +1832,16 @@ impl App {
             Line::from(vec![
                 Span::styled("  API key   ", Style::default().fg(theme::MUTED)),
                 Span::styled(key, Style::default().fg(theme::TEXT)),
+            ]),
+            Line::from(vec![
+                Span::styled("  cloud     ", Style::default().fg(theme::MUTED)),
+                Span::styled(
+                    self.session
+                        .as_ref()
+                        .map(|session| session.email.clone())
+                        .unwrap_or_else(|| "not signed in".to_owned()),
+                    Style::default().fg(theme::TEXT),
+                ),
             ]),
             Line::from(vec![
                 Span::styled("  models    ", Style::default().fg(theme::MUTED)),

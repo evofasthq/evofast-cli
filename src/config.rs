@@ -72,6 +72,8 @@ pub fn api_origin(base_url: &str) -> Result<String> {
 pub struct Store {
     #[serde(default)]
     pub api_key: Option<String>,
+    #[serde(default)]
+    pub session_token: Option<String>,
     #[serde(default = "default_base_url")]
     pub base_url: String,
 }
@@ -84,6 +86,7 @@ impl Default for Store {
     fn default() -> Self {
         Self {
             api_key: None,
+            session_token: None,
             base_url: default_base_url(),
         }
     }
@@ -105,6 +108,11 @@ impl Store {
                 store.api_key = Some(key.trim().to_owned());
             }
         }
+        if let Ok(token) = std::env::var("EVOFAST_SESSION_TOKEN") {
+            if !token.trim().is_empty() {
+                store.session_token = Some(token.trim().to_owned());
+            }
+        }
         if let Ok(base) = std::env::var("EVOFAST_BASE_URL") {
             if !base.trim().is_empty() {
                 store.base_url = base;
@@ -122,6 +130,30 @@ impl Store {
     pub fn clear_key(&mut self) -> Result<()> {
         self.api_key = None;
         self.save()
+    }
+
+    pub fn clear_session(&mut self) -> Result<()> {
+        self.session_token = None;
+        self.save()
+    }
+
+    pub fn session(&self) -> Result<&str> {
+        self.session_token
+            .as_deref()
+            .filter(|token| !token.trim().is_empty())
+            .ok_or_else(|| anyhow::anyhow!("No Cloud session. Run `evofast login`."))
+    }
+
+    pub fn masked_session(&self) -> String {
+        match self
+            .session_token
+            .as_deref()
+            .filter(|token| !token.is_empty())
+        {
+            None => "no OAuth session".to_owned(),
+            Some(token) if token.len() <= 12 => "••••".to_owned(),
+            Some(token) => format!("{}…{}", &token[..6], &token[token.len() - 4..]),
+        }
     }
 
     pub fn key(&self) -> Result<&str> {
