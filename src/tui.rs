@@ -1152,27 +1152,14 @@ impl App {
             } else {
                 ("○ available", Style::default().fg(theme::DIM))
             };
-            items.push(ListItem::new(vec![
-                Line::from(vec![
-                    Span::styled(format!(" {:<12}", status.label), theme::text_bold()),
-                    Span::styled(
-                        format!("{:<12}", status.protocol),
-                        Style::default().fg(theme::MUTED),
-                    ),
-                    Span::styled(badge, style),
-                ]),
-                Line::from(Span::styled(
-                    format!(
-                        "   {}",
-                        status
-                            .config_paths
-                            .first()
-                            .map(|path| truncate(&path.display().to_string(), 44))
-                            .unwrap_or_default()
-                    ),
-                    Style::default().fg(theme::DIM),
-                )),
-            ]));
+            items.push(ListItem::new(Line::from(vec![
+                Span::styled(format!(" {:<14}", status.label), theme::text_bold()),
+                Span::styled(
+                    format!("{:<10}", status.protocol),
+                    Style::default().fg(theme::MUTED),
+                ),
+                Span::styled(badge, style),
+            ])));
         }
         frame.render_widget(List::new(items), inner);
     }

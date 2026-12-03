@@ -80,6 +80,10 @@ impl Settings {
         selected.into_values().collect()
     }
 
+    pub fn model_by_id(&self, id: &str) -> Option<&ModelInfo> {
+        self.models.iter().find(|model| model.id == id)
+    }
+
     pub fn validate(&self) -> anyhow::Result<()> {
         if self.api_key.trim().is_empty() {
             anyhow::bail!("An API key is required.");

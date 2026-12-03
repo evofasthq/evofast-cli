@@ -8,7 +8,10 @@ use crate::config::PROVIDER_ID;
 use crate::model::{ModelInfo, Settings};
 
 pub mod claude;
+pub mod cline;
 pub mod codex;
+pub mod crush;
+pub mod grok;
 pub mod hermes;
 pub mod kilo;
 pub mod omp;
@@ -46,6 +49,7 @@ pub enum Format {
     Json,
     Toml,
     Yaml,
+    Text,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -57,10 +61,13 @@ pub enum ToolKind {
     Hermes,
     OpenClaw,
     Kilo,
+    Cline,
+    Grok,
     Pi,
+    Crush,
 }
 
-pub const ALL: [ToolKind; 8] = [
+pub const ALL: [ToolKind; 11] = [
     ToolKind::Claude,
     ToolKind::OpenCode,
     ToolKind::Codex,
@@ -68,7 +75,10 @@ pub const ALL: [ToolKind; 8] = [
     ToolKind::Hermes,
     ToolKind::OpenClaw,
     ToolKind::Kilo,
+    ToolKind::Cline,
+    ToolKind::Grok,
     ToolKind::Pi,
+    ToolKind::Crush,
 ];
 
 impl ToolKind {
@@ -81,9 +91,12 @@ impl ToolKind {
             "hermes" => Ok(Self::Hermes),
             "openclaw" => Ok(Self::OpenClaw),
             "kilo" => Ok(Self::Kilo),
+            "cline" => Ok(Self::Cline),
+            "grok" => Ok(Self::Grok),
             "pi" => Ok(Self::Pi),
+            "crush" => Ok(Self::Crush),
             _ => bail!(
-                "Unknown CLI: {id}. Known CLIs: claude, opencode, codex, omp, hermes, openclaw, kilo, pi."
+                "Unknown CLI: {id}. Known CLIs: claude, opencode, codex, omp, hermes, openclaw, kilo, cline, grok, pi, crush."
             ),
         }
     }
@@ -97,7 +110,10 @@ impl ToolKind {
             Self::Hermes => "hermes",
             Self::OpenClaw => "openclaw",
             Self::Kilo => "kilo",
+            Self::Cline => "cline",
+            Self::Grok => "grok",
             Self::Pi => "pi",
+            Self::Crush => "crush",
         }
     }
 
@@ -110,7 +126,10 @@ impl ToolKind {
             Self::Hermes => "Hermes",
             Self::OpenClaw => "OpenClaw",
             Self::Kilo => "Kilo Code",
+            Self::Cline => "Cline",
+            Self::Grok => "Grok CLI",
             Self::Pi => "Pi",
+            Self::Crush => "Crush",
         }
     }
 
@@ -145,7 +164,10 @@ impl ToolKind {
             ],
             Self::OpenClaw => &["utility", "image", "pdf"],
             Self::Kilo => &["code", "ask", "plan", "debug", "general", "explore"],
+            Self::Cline => &[],
+            Self::Grok => &["general-purpose", "explore", "plan"],
             Self::Pi => &[],
+            Self::Crush => &["small"],
         }
     }
 
@@ -158,7 +180,10 @@ impl ToolKind {
             Self::Hermes => hermes::paths(),
             Self::OpenClaw => openclaw::paths(),
             Self::Kilo => kilo::paths(),
+            Self::Cline => cline::paths(),
+            Self::Grok => grok::paths(),
             Self::Pi => pi::paths(),
+            Self::Crush => crush::paths(),
         }
     }
 
@@ -171,7 +196,10 @@ impl ToolKind {
             Self::Hermes => hermes::format(index),
             Self::OpenClaw => openclaw::format(index),
             Self::Kilo => kilo::format(index),
+            Self::Cline => cline::format(index),
+            Self::Grok => grok::format(index),
             Self::Pi => pi::format(index),
+            Self::Crush => crush::format(index),
         }
     }
 
@@ -190,7 +218,10 @@ impl ToolKind {
             Self::Hermes => hermes::build(index, original, settings),
             Self::OpenClaw => openclaw::build(index, original, settings),
             Self::Kilo => kilo::build(index, original, settings),
+            Self::Cline => cline::build(index, original, settings),
+            Self::Grok => grok::build(index, original, settings),
             Self::Pi => pi::build(index, original, settings),
+            Self::Crush => crush::build(index, original, settings),
         }
     }
 }
@@ -310,6 +341,7 @@ pub fn parse_document(format: Format, bytes: &[u8]) -> Result<Value> {
             }
             Ok(value)
         }
+        Format::Text => bail!("Text configuration cannot be parsed as a structured document."),
     }
 }
 
@@ -321,6 +353,7 @@ pub fn serialize_document(format: Format, value: &Value) -> Result<Vec<u8>> {
             Ok(toml::to_string_pretty(&value)?.into_bytes())
         }
         Format::Yaml => Ok(serde_yaml::to_string(value)?.into_bytes()),
+        Format::Text => bail!("Text configuration cannot be serialized as a structured document."),
     }
 }
 

@@ -203,6 +203,12 @@ fn restore_entry(
         return Ok(original);
     }
     let format = tool.format(index)?;
+    if format == tools::Format::Text {
+        bail!(
+            "Cannot restore: {} changed after setup. The backup is kept for manual recovery.",
+            path.display()
+        );
+    }
     let original_doc = match original.as_deref() {
         Some(bytes) if !bytes.iter().all(|byte| byte.is_ascii_whitespace()) => {
             tools::parse_document(format, bytes)

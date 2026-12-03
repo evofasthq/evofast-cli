@@ -39,18 +39,24 @@ Every managed CLI gets the same treatment:
 | Hermes | `hermes` | OpenAI Chat Completions | Windows: `%LOCALAPPDATA%\hermes\config.yaml`; else `~/.hermes/config.yaml` |
 | OpenClaw | `openclaw` | OpenAI Chat Completions | `~/.openclaw/openclaw.json` (strict JSON) |
 | Kilo Code | `kilo` | OpenAI Chat Completions | `~/.config/kilo/kilo.json` |
+| Cline | `cline` | OpenAI Chat Completions | `~/.cline/data/settings/providers.json` |
+| Grok CLI | `grok` | OpenAI Chat Completions | `~/.grok/config.toml` |
 | Pi | `pi` | OpenAI Chat Completions | `~/.pi/agent/models.json`, `settings.json` |
+| Crush | `crush` | OpenAI Chat Completions | `~/.config/crush/crushrc` (text commands) |
 
 Environment overrides supported by the upstream tools are honoured
 (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `OPENCODE_CONFIG`, `OMP_AGENT_DIR`,
-`HERMES_HOME`, `OPENCLAW_CONFIG_PATH`, `PI_CODING_AGENT_DIR`, …).
+`HERMES_HOME`, `OPENCLAW_CONFIG_PATH`, `CLINE_PROVIDER_SETTINGS_PATH`,
+`GROK_HOME`, `PI_CODING_AGENT_DIR`, `XDG_CONFIG_HOME`, …).
 A tool whose configuration format cannot be rewritten safely (JSONC, custom
 precedence sources, legacy files) is refused with a manual-configuration
 message instead of being silently converted.
 
 `setup` is idempotent: an existing backup means the CLI is already configured,
 and the command returns without rewriting anything. `restore` removes the
-backup only after every file is restored.
+backup only after every file is restored. Crush is a command file rather than a
+data document, so it can only be restored when it is still byte-identical to
+what setup wrote; the backup is retained otherwise.
 
 ## Evofast API
 
