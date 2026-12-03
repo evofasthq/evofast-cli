@@ -144,8 +144,8 @@ npx evofast
 ```
 
 The `evofast` package is a launcher. Native binaries ship as optional platform
-packages: `evofast-linux-x64`, `evofast-linux-arm64`, `evofast-darwin-x64`,
-`evofast-darwin-arm64`, and `evofast-win32-x64`. npm installs only the package
+packages: `@evofast/linux-x64`, `@evofast/linux-arm64`, `@evofast/darwin-x64`,
+`@evofast/darwin-arm64`, and `@evofast/win32-x64`. npm installs only the package
 matching the host `os`/`cpu`; no postinstall download or build is required.
 
 ## Release
@@ -164,7 +164,7 @@ release can be re-run safely.
 
 `.github/workflows/ci.yml` runs on every push and pull request: fmt + clippy on
 Ubuntu, then `cargo test`, a release build, npm package generation, and a
-launcher smoke test on Linux x64/arm64, macOS arm64, and Windows x64.
+launcher smoke test on Linux x64/arm64, macOS x64, and Windows x64.
 
 ## Build
 

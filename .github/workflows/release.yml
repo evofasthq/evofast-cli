@@ -41,27 +41,27 @@ jobs:
       matrix:
         include:
           - target: x86_64-unknown-linux-musl
-            package: evofast-linux-x64
+            package: "@evofast/linux-x64"
             os: ubuntu-24.04
             cross: true
             ext: ""
           - target: aarch64-unknown-linux-musl
-            package: evofast-linux-arm64
+            package: "@evofast/linux-arm64"
             os: ubuntu-24.04
             cross: true
             ext: ""
           - target: x86_64-apple-darwin
-            package: evofast-darwin-x64
-            os: macos-14
+            package: "@evofast/darwin-x64"
+            os: macos-15-intel
             cross: false
             ext: ""
           - target: aarch64-apple-darwin
-            package: evofast-darwin-arm64
-            os: macos-14
+            package: "@evofast/darwin-arm64"
+            os: macos-15-intel
             cross: false
             ext: ""
           - target: x86_64-pc-windows-msvc
-            package: evofast-win32-x64
+            package: "@evofast/win32-x64"
             os: windows-2022
             cross: false
             ext: ".exe"
@@ -128,17 +128,19 @@ jobs:
         run: |
           set -euo pipefail
           for package in \
-            evofast-linux-x64 \
-            evofast-linux-arm64 \
-            evofast-darwin-x64 \
-            evofast-darwin-arm64 \
-            evofast-win32-x64
+            "@evofast/linux-x64" \
+            "@evofast/linux-arm64" \
+            "@evofast/darwin-x64" \
+            "@evofast/darwin-arm64" \
+            "@evofast/win32-x64"
           do
+            name="${package#@*/}"
+            tarball="dist/tgz/evofast-${name}-${VERSION}.tgz"
             if npm view "${package}@${VERSION}" version >/dev/null 2>&1; then
               echo "skip ${package}@${VERSION}: already published"
               continue
             fi
-            npm publish "dist/tgz/${package}-${VERSION}.tgz" --access public --provenance
+            npm publish "$tarball" --access public --provenance
           done
       - name: Build and publish the launcher
         shell: bash

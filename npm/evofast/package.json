@@ -18,11 +18,11 @@
     "node": ">=18"
   },
   "optionalDependencies": {
-    "evofast-linux-x64": "0.1.0",
-    "evofast-linux-arm64": "0.1.0",
-    "evofast-darwin-x64": "0.1.0",
-    "evofast-darwin-arm64": "0.1.0",
-    "evofast-win32-x64": "0.1.0"
+    "@evofast/linux-x64": "0.1.0",
+    "@evofast/linux-arm64": "0.1.0",
+    "@evofast/darwin-x64": "0.1.0",
+    "@evofast/darwin-arm64": "0.1.0",
+    "@evofast/win32-x64": "0.1.0"
   },
   "publishConfig": {
     "access": "public",

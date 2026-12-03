@@ -36,19 +36,19 @@ jobs:
         include:
           - os: ubuntu-24.04
             npm_target: x86_64-unknown-linux-gnu
-            package: evofast-linux-x64
+            package: "@evofast/linux-x64"
             ext: ""
           - os: ubuntu-24.04-arm
             npm_target: aarch64-unknown-linux-gnu
-            package: evofast-linux-arm64
+            package: "@evofast/linux-arm64"
             ext: ""
-          - os: macos-14
-            npm_target: aarch64-apple-darwin
-            package: evofast-darwin-arm64
+          - os: macos-15-intel
+            npm_target: x86_64-apple-darwin
+            package: "@evofast/darwin-x64"
             ext: ""
           - os: windows-2022
             npm_target: x86_64-pc-windows-msvc
-            package: evofast-win32-x64
+            package: "@evofast/win32-x64"
             ext: ".exe"
     steps:
       - uses: actions/checkout@v4
@@ -85,7 +85,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p npm/evofast/node_modules
-          cp -R "dist/npm/${{ matrix.package }}" npm/evofast/node_modules/
+          mkdir -p npm/evofast/node_modules/@evofast
+          cp -R "dist/npm/${{ matrix.package }}" npm/evofast/node_modules/@evofast/
           node npm/evofast/bin/evofast.js --version
           rm -rf npm/evofast/node_modules

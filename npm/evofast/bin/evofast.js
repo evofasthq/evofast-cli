@@ -6,11 +6,11 @@ const { existsSync } = require("node:fs");
 const path = require("node:path");
 
 const PACKAGES = {
-  "linux-x64": "evofast-linux-x64",
-  "linux-arm64": "evofast-linux-arm64",
-  "darwin-x64": "evofast-darwin-x64",
-  "darwin-arm64": "evofast-darwin-arm64",
-  "win32-x64": "evofast-win32-x64",
+  "linux-x64": "@evofast/linux-x64",
+  "linux-arm64": "@evofast/linux-arm64",
+  "darwin-x64": "@evofast/darwin-x64",
+  "darwin-arm64": "@evofast/darwin-arm64",
+  "win32-x64": "@evofast/win32-x64",
 };
 
 const key = `${process.platform}-${process.arch}`;

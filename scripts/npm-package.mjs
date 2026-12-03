@@ -18,13 +18,13 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TEMPLATE = path.join(ROOT, "npm", "evofast");
 
 const TARGETS = {
-  "x86_64-unknown-linux-gnu": { name: "evofast-linux-x64", os: "linux", cpu: "x64", exe: "" },
-  "x86_64-unknown-linux-musl": { name: "evofast-linux-x64", os: "linux", cpu: "x64", exe: "" },
-  "aarch64-unknown-linux-gnu": { name: "evofast-linux-arm64", os: "linux", cpu: "arm64", exe: "" },
-  "aarch64-unknown-linux-musl": { name: "evofast-linux-arm64", os: "linux", cpu: "arm64", exe: "" },
-  "x86_64-apple-darwin": { name: "evofast-darwin-x64", os: "darwin", cpu: "x64", exe: "" },
-  "aarch64-apple-darwin": { name: "evofast-darwin-arm64", os: "darwin", cpu: "arm64", exe: "" },
-  "x86_64-pc-windows-msvc": { name: "evofast-win32-x64", os: "win32", cpu: "x64", exe: ".exe" },
+  "x86_64-unknown-linux-gnu": { name: "@evofast/linux-x64", os: "linux", cpu: "x64", exe: "" },
+  "x86_64-unknown-linux-musl": { name: "@evofast/linux-x64", os: "linux", cpu: "x64", exe: "" },
+  "aarch64-unknown-linux-gnu": { name: "@evofast/linux-arm64", os: "linux", cpu: "arm64", exe: "" },
+  "aarch64-unknown-linux-musl": { name: "@evofast/linux-arm64", os: "linux", cpu: "arm64", exe: "" },
+  "x86_64-apple-darwin": { name: "@evofast/darwin-x64", os: "darwin", cpu: "x64", exe: "" },
+  "aarch64-apple-darwin": { name: "@evofast/darwin-arm64", os: "darwin", cpu: "arm64", exe: "" },
+  "x86_64-pc-windows-msvc": { name: "@evofast/win32-x64", os: "win32", cpu: "x64", exe: ".exe" },
 };
 
 function fail(message) {
@@ -90,6 +90,7 @@ function buildMain() {
   if (fs.existsSync(rootLicense)) {
     fs.copyFileSync(rootLicense, path.join(destination, "LICENSE"));
   }
+  writeJson(path.join(destination, "package.json"), manifest);
   console.log(`built ${manifest.name}@${version} in ${destination}`);
 }
 
@@ -125,7 +126,7 @@ function buildPlatform(target, binary) {
     fs.copyFileSync(rootLicense, path.join(destination, "LICENSE"));
   }
   writeJson(path.join(destination, "package.json"), manifest);
-  console.log(`built  in `);
+  console.log(`built ${manifest.name}@${version} in ${destination}`);
 }
 
 if (mode === "main" || mode === "all") buildMain();
