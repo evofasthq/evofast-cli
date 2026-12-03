@@ -1540,7 +1540,7 @@ impl App {
                 ratatui::widgets::Cell::from(
                     status
                         .and_then(|status| status.config_paths.first())
-                        .map(|path| path.display().to_string())
+                        .map(|path| truncate(&path.display().to_string(), 38))
                         .unwrap_or_default(),
                 )
                 .style(Style::default().fg(theme::DIM)),
