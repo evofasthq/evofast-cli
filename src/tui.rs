@@ -141,6 +141,7 @@ struct CloudSnapshot {
     session: SessionInfo,
     balance: serde_json::Value,
     usage: serde_json::Value,
+    breakdown: serde_json::Value,
 }
 
 enum Msg {
@@ -162,6 +163,7 @@ pub struct App {
     session: Option<SessionInfo>,
     balance: Option<serde_json::Value>,
     usage: Option<serde_json::Value>,
+    breakdown: Option<serde_json::Value>,
     cloud_loading: bool,
     cloud_error: Option<String>,
     pending_key: Option<String>,
@@ -198,6 +200,7 @@ impl App {
             session: None,
             balance: None,
             usage: None,
+            breakdown: None,
             cloud_loading: false,
             cloud_error: None,
             pending_key: None,
@@ -366,12 +369,14 @@ impl App {
                         self.session = Some(snapshot.session);
                         self.balance = Some(snapshot.balance);
                         self.usage = Some(snapshot.usage);
+                        self.breakdown = Some(snapshot.breakdown);
                         self.cloud_error = None;
                     }
                     Err(error) => {
                         self.session = None;
                         self.balance = None;
                         self.usage = None;
+                        self.breakdown = None;
                         self.cloud_error = Some(error.clone());
                         self.set_status(error, StatusKind::Error);
                     }
@@ -413,10 +418,14 @@ impl App {
                 let session = client.session()?;
                 let balance = client.balance().unwrap_or(serde_json::Value::Null);
                 let usage = client.usage(30).unwrap_or(serde_json::Value::Null);
+                let breakdown = client
+                    .usage_breakdown(30)
+                    .unwrap_or(serde_json::Value::Null);
                 Ok::<CloudSnapshot, anyhow::Error>(CloudSnapshot {
                     session,
                     balance,
                     usage,
+                    breakdown,
                 })
             })()
             .map_err(|error| format!("{error:#}"));
@@ -619,8 +628,8 @@ impl App {
             }
             return;
         }
-        // The API-key field is the one place where ordinary characters (q, 1-6,
-        // tab) are data rather than navigation.
+        // The API-key field is the one place where ordinary characters (q, 1-7,
+        // c, tab) are data rather than navigation.
         let typing_key = self.screen == Screen::Setup && self.setup.step == SetupStep::Key;
         if !typing_key {
             if key.code == KeyCode::Char('?') {
@@ -632,7 +641,12 @@ impl App {
                 self.quit = true;
                 return;
             }
-            if let KeyCode::Char(digit @ '1'..='6') = key.code {
+            if key.code == KeyCode::Char('c') {
+                self.go(Screen::Cloud);
+                self.focus = Focus::Content;
+                return;
+            }
+            if let KeyCode::Char(digit @ '1'..='7') = key.code {
                 let index = digit as usize - '1' as usize;
                 self.screen = Screen::all()[index];
                 self.menu_idx = index;
@@ -651,7 +665,7 @@ impl App {
             // Dashboard shortcuts stay live while the sidebar has focus; the
             // sidebar only owns the arrow/j-k navigation.
             if self.screen == Screen::Dashboard
-                && matches!(key.code, KeyCode::Char('s' | 't' | 'm' | 'r'))
+                && matches!(key.code, KeyCode::Char('s' | 't' | 'm' | 'r' | 'c'))
             {
                 self.handle_dashboard_key(key);
                 return;
@@ -707,8 +721,14 @@ impl App {
             KeyCode::Char('t') => self.go(Screen::Tools),
             KeyCode::Char('m') => self.go(Screen::Models),
             KeyCode::Char('r') => self.request_models(),
-            KeyCode::Up | KeyCode::Char('k') => self.cycle_screen(-1),
-            KeyCode::Down | KeyCode::Char('j') => self.cycle_screen(1),
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.focus = Focus::Sidebar;
+                self.menu_idx = self.menu_idx.saturating_sub(1);
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.focus = Focus::Sidebar;
+                self.menu_idx = (self.menu_idx + 1).min(Screen::all().len() - 1);
+            }
             KeyCode::Esc => self.focus = Focus::Sidebar,
             _ => {}
         }
@@ -1909,6 +1929,16 @@ impl App {
         } else {
             "—".to_owned()
         };
+        let recorded = &usage["recorded_tokens"];
+        let cache = &usage["cache_usage"];
+        let cache_input = cache["input_tokens"].as_i64().unwrap_or(0);
+        let cache_read = cache["read_tokens"].as_i64().unwrap_or(0);
+        let cache_hit = if cache_input > 0 {
+            format!("{:.1}%", cache_read as f64 * 100.0 / cache_input as f64)
+        } else {
+            "—".to_owned()
+        };
+        let cache_requests = cache["requests"].as_i64().unwrap_or(0);
 
         let rows = Layout::default()
             .direction(Direction::Vertical)
@@ -1982,19 +2012,30 @@ impl App {
                 Span::styled("REQUESTS  ", Style::default().fg(theme::DIM)),
                 Span::styled(
                     format!(
-                        "{requests} total  ·  {succeeded} ok  ·  {failed} failed  ·  {in_flight} in flight  ·  {rate}"
+                        "{requests} total  ·  {succeeded} ok  ·  {failed} failed  ·  {in_flight} in flight"
                     ),
                     Style::default().fg(theme::TEXT),
                 ),
             ]),
             Line::from(vec![
-                Span::styled("TOKENS    ", Style::default().fg(theme::DIM)),
+                Span::styled("BREAKDOWN ", Style::default().fg(theme::DIM)),
                 Span::styled(
                     format!(
-                        "in {}  ·  out {}  ·  total {}",
-                        json_count(&totals["input_tokens"]),
-                        json_count(&totals["output_tokens"]),
-                        json_count(&totals["total_tokens"])
+                        "in {}  ·  out {}  ·  cache r {}  ·  cache w {}  ·  total {}",
+                        json_count(&recorded["input_tokens"]),
+                        json_count(&recorded["output_tokens"]),
+                        json_count(&recorded["cache_read_tokens"]),
+                        json_count(&recorded["cache_write_5m_tokens"]),
+                        json_count(&recorded["total_tokens"])
+                    ),
+                    Style::default().fg(theme::TEXT),
+                ),
+            ]),
+            Line::from(vec![
+                Span::styled("CACHE     ", Style::default().fg(theme::DIM)),
+                Span::styled(
+                    format!(
+                        "hit rate {cache_hit}  ·  {cache_requests}/{requests} measured  ·  success {rate}"
                     ),
                     Style::default().fg(theme::TEXT),
                 ),
@@ -2025,7 +2066,28 @@ impl App {
                     Cell::from(model["requests"].as_i64().unwrap_or(0).to_string()),
                     Cell::from(model["succeeded"].as_i64().unwrap_or(0).to_string()),
                     Cell::from(model["failed"].as_i64().unwrap_or(0).to_string()),
-                    Cell::from(json_count(&model["recorded_total_tokens"])),
+                    Cell::from(
+                        model["model"]
+                            .as_str()
+                            .and_then(|id| tokens_by_model.get(id))
+                            .and_then(|value| *value)
+                            .map(|value| count(value.max(0) as u64))
+                            .or_else(|| {
+                                model["recorded_total_tokens"]
+                                    .as_i64()
+                                    .map(|value| count(value.max(0) as u64))
+                            })
+                            .unwrap_or_else(|| "—".to_owned()),
+                    ),
+                    Cell::from(
+                        model["model"]
+                            .as_str()
+                            .and_then(|id| cost_by_model.get(id))
+                            .and_then(|value| value.as_deref())
+                            .map(micros_amount)
+                            .or_else(|| model["cost_micros"].as_str().map(micros_amount))
+                            .unwrap_or_else(|| "—".to_owned()),
+                    ),
                 ])
                 .style(Style::default().fg(theme::TEXT))
             });
@@ -2037,10 +2099,11 @@ impl App {
                     Constraint::Length(8),
                     Constraint::Length(8),
                     Constraint::Length(12),
+                    Constraint::Length(10),
                 ],
             )
             .header(
-                Row::new(["MODEL", "REQ", "OK", "FAIL", "TOKENS"])
+                Row::new(["MODEL", "REQ", "OK", "FAIL", "TOKENS", "COST"])
                     .style(Style::default().fg(theme::DIM).add_modifier(Modifier::BOLD)),
             )
             .column_spacing(1)
@@ -2211,6 +2274,7 @@ impl App {
         let keys = [
             ("tab", "focus sidebar / content"),
             ("1-7", "jump directly to a screen"),
+            ("c", "open Cloud balance and usage"),
             ("?", "open this keymap"),
             ("↑ ↓ / j k", "move in a list"),
             ("enter", "open, select, or confirm"),
@@ -2385,6 +2449,13 @@ fn json_count(value: &serde_json::Value) -> String {
         .unwrap_or_else(|| "—".to_owned())
 }
 
+fn micros_amount(value: &str) -> String {
+    value
+        .parse::<u64>()
+        .map(|micros| format!("${:.2}", micros as f64 / 1_000_000.0))
+        .unwrap_or_else(|_| "—".to_owned())
+}
+
 fn micros_cost(value: Option<&str>) -> String {
     value
         .and_then(|value| value.parse::<u64>().ok())
@@ -2393,7 +2464,9 @@ fn micros_cost(value: Option<&str>) -> String {
 }
 
 fn count(value: u64) -> String {
-    if value >= 1_000_000 {
+    if value >= 1_000_000_000 {
+        format!("{:.1}B", value as f64 / 1_000_000_000.0)
+    } else if value >= 1_000_000 {
         format!("{:.1}M", value as f64 / 1_000_000.0)
     } else if value >= 1_000 {
         format!("{}k", value / 1_000)
@@ -2585,6 +2658,8 @@ pub fn snapshot(screen: Option<&str>) -> Result<()> {
             app.usage = Some(serde_json::json!({
                 "window": {"days": 30, "start": "2026-11-04T00:00:00Z", "end": "2026-12-04T00:00:00Z"},
                 "totals": {"requests": 1284, "succeeded": 1241, "failed": 39, "in_flight": 4, "input_tokens": 18240000, "output_tokens": 3100000, "total_tokens": 21340000, "cost_micros": "18420000"},
+                "recorded_tokens": {"input_tokens": 18240000, "output_tokens": 3100000, "cache_read_tokens": 4200000, "cache_write_5m_tokens": 320000, "total_tokens": 21340000},
+                "cache_usage": {"input_tokens": 18240000, "read_tokens": 4200000, "requests": 1201},
                 "by_model": [
                     {"model": "deepseek-v4.1-flash-1017", "requests": 702, "succeeded": 690, "failed": 12, "in_flight": 0, "recorded_total_tokens": 9100000},
                     {"model": "gpt-6-luna", "requests": 301, "succeeded": 288, "failed": 13, "in_flight": 0, "recorded_total_tokens": 6200000},
@@ -2597,6 +2672,14 @@ pub fn snapshot(screen: Option<&str>) -> Result<()> {
                     {"date":"2026-11-27","requests":95},{"date":"2026-11-28","requests":64},{"date":"2026-11-29","requests":71},
                     {"date":"2026-11-30","requests":112},{"date":"2026-12-01","requests":143},{"date":"2026-12-02","requests":131},
                     {"date":"2026-12-03","requests":98},{"date":"2026-12-04","requests":84}
+                ]
+            }));
+            app.breakdown = Some(serde_json::json!({
+                "by_model": [
+                    {"model": "deepseek-v4.1-flash-1017", "recorded_tokens": {"total_tokens": 9100000}, "cost_micros": "7800000"},
+                    {"model": "gpt-6-luna", "recorded_tokens": {"total_tokens": 6200000}, "cost_micros": "5400000"},
+                    {"model": "claude-sonnet-5", "recorded_tokens": {"total_tokens": 3900000}, "cost_micros": "4100000"},
+                    {"model": "gemini-3.5-pro", "recorded_tokens": {"total_tokens": 2100000}, "cost_micros": "1200000"}
                 ]
             }));
         }
@@ -2836,14 +2919,42 @@ mod tests {
                 "input_tokens": 1000000, "output_tokens": 250000, "total_tokens": 1250000,
                 "cost_micros": "1230000"
             },
-            "by_model": [{"model": "evofast-coder", "requests": 80, "succeeded": 78, "failed": 2, "in_flight": 0, "recorded_total_tokens": 900000}],
+            "recorded_tokens": {"input_tokens": 1000000, "output_tokens": 250000, "cache_read_tokens": 400000, "cache_write_5m_tokens": 50000, "total_tokens": 1250000},
+            "cache_usage": {"input_tokens": 1000000, "read_tokens": 400000, "requests": 120},
+            "by_model": [{"model": "evofast-coder", "requests": 80, "succeeded": 78, "failed": 2, "in_flight": 0}],
             "by_day": [{"date": "2026-11-30", "requests": 10}, {"date": "2026-11-31", "requests": 20}]
+        }));
+        app.breakdown = Some(serde_json::json!({
+            "by_model": [{"model": "evofast-coder", "recorded_tokens": {"total_tokens": 900000}, "cost_micros": "12000000"}]
         }));
         let output = render(&app);
         assert!(output.contains("dev@evofast.net"));
-        assert!(output.contains(".50"));
+        assert!(output.contains("$2.50"));
         assert!(output.contains("120 total"));
+        assert!(output.contains("cache r 400k"));
+        assert!(output.contains("hit rate 40.0%"));
         assert!(output.contains("evofast-coder"));
+        assert!(output.contains("900k"));
+        assert!(output.contains("$12.00"));
+    }
+
+    #[test]
+    fn dashboard_down_moves_navigation_and_c_opens_cloud() {
+        let mut app = App::new_with(Store::default(), false);
+        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::Dashboard);
+        assert_eq!(app.focus, Focus::Sidebar);
+        assert_eq!(app.menu_idx, 1);
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::Setup);
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::Cloud);
+        assert_eq!(app.focus, Focus::Content);
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('7'), KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::Help);
     }
 
     #[test]

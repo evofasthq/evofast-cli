@@ -455,10 +455,36 @@ fn balance(json: bool) -> Result<()> {
 
 fn usage(days: u32, json: bool) -> Result<()> {
     let store = Store::load()?;
-    let value = cloud_client(&store)?.usage(days)?;
+    let client = cloud_client(&store)?;
+    let value = client.usage(days)?;
+    let breakdown = client
+        .usage_breakdown(days)
+        .unwrap_or(serde_json::Value::Null);
     if json {
-        println!("{}", serde_json::to_string_pretty(&value)?);
+        let combined = serde_json::json!({
+            "overview": value,
+            "breakdown": breakdown,
+        });
+        println!("{}", serde_json::to_string_pretty(&combined)?);
         return Ok(());
+    }
+    let mut tokens_by_model: std::collections::HashMap<String, Option<i64>> =
+        std::collections::HashMap::new();
+    let mut cost_by_model: std::collections::HashMap<String, Option<String>> =
+        std::collections::HashMap::new();
+    if let Some(models) = breakdown["by_model"].as_array() {
+        for model in models {
+            if let Some(id) = model["model"].as_str() {
+                tokens_by_model.insert(
+                    id.to_owned(),
+                    model["recorded_tokens"]["total_tokens"].as_i64(),
+                );
+                cost_by_model.insert(
+                    id.to_owned(),
+                    model["cost_micros"].as_str().map(str::to_owned),
+                );
+            }
+        }
     }
     let window = &value["window"];
     let totals = &value["totals"];
@@ -491,17 +517,28 @@ fn usage(days: u32, json: bool) -> Result<()> {
     if !models.is_empty() {
         println!();
         println!(
-            "{:<40} {:>8} {:>8} {:>8} {:>10}",
-            "MODEL", "REQ", "OK", "FAIL", "TOKENS"
+            "{:<40} {:>8} {:>8} {:>8} {:>10} {:>10}",
+            "MODEL", "REQ", "OK", "FAIL", "TOKENS", "COST"
         );
         for model in models {
             println!(
-                "{:<40} {:>8} {:>8} {:>8} {:>10}",
+                "{:<40} {:>8} {:>8} {:>8} {:>10} {:>10}",
                 truncate_text(model["model"].as_str().unwrap_or("-"), 40),
                 model["requests"].as_i64().unwrap_or(0),
                 model["succeeded"].as_i64().unwrap_or(0),
                 model["failed"].as_i64().unwrap_or(0),
-                tokens_label(&model["recorded_total_tokens"])
+                model["model"]
+                    .as_str()
+                    .and_then(|id| tokens_by_model.get(id))
+                    .and_then(|value| *value)
+                    .map(compact)
+                    .unwrap_or_else(|| "—".to_owned()),
+                model["model"]
+                    .as_str()
+                    .and_then(|id| cost_by_model.get(id))
+                    .and_then(|value| value.as_deref())
+                    .map(micros_amount)
+                    .unwrap_or_else(|| "—".to_owned())
             );
         }
     }
@@ -511,8 +548,15 @@ fn usage(days: u32, json: bool) -> Result<()> {
 fn tokens_label(value: &serde_json::Value) -> String {
     value
         .as_i64()
-        .map(|value| value.to_string())
+        .map(compact)
         .unwrap_or_else(|| "unavailable".to_owned())
+}
+
+fn micros_amount(value: &str) -> String {
+    value
+        .parse::<u64>()
+        .map(|micros| format!("${:.2}", micros as f64 / 1_000_000.0))
+        .unwrap_or_else(|_| "—".to_owned())
 }
 
 fn micros_label(value: Option<&str>) -> String {
@@ -520,6 +564,19 @@ fn micros_label(value: Option<&str>) -> String {
         .and_then(|value| value.parse::<u64>().ok())
         .map(|micros| format!("${:.2}", micros as f64 / 1_000_000.0))
         .unwrap_or_else(|| "no settlement".to_owned())
+}
+
+fn compact(value: i64) -> String {
+    let value = value.max(0) as u64;
+    if value >= 1_000_000_000 {
+        format!("{:.1}B", value as f64 / 1_000_000_000.0)
+    } else if value >= 1_000_000 {
+        format!("{:.1}M", value as f64 / 1_000_000.0)
+    } else if value >= 1_000 {
+        format!("{}k", value / 1_000)
+    } else {
+        value.to_string()
+    }
 }
 
 fn now_rfc3339() -> String {

@@ -116,6 +116,10 @@ impl CloudSession {
         self.get(&format!("/api/v1/usage/overview?days={days}"))
     }
 
+    pub fn usage_breakdown(&self, days: u32) -> Result<serde_json::Value> {
+        self.get(&format!("/api/v1/usage/breakdown?days={days}"))
+    }
+
     fn cookie_name(&self) -> &'static str {
         if self.origin.starts_with("https://") {
             "__Host-evofast_session"
