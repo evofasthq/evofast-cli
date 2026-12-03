@@ -1849,6 +1849,263 @@ impl App {
         );
     }
 
+    fn render_cloud(&self, frame: &mut Frame, area: Rect) {
+        let block = theme::panel(" CLOUD ");
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+
+        if self.session.is_none() {
+            let mut lines = vec![Line::from("")];
+            if self.cloud_loading {
+                lines.push(Line::from(vec![
+                    Span::styled(
+                        format!(" {} ", logo::spinner_frame(self.tick)),
+                        theme::accent_bold(),
+                    ),
+                    Span::styled("loading Cloud account…", Style::default().fg(theme::MUTED)),
+                ]));
+            } else {
+                lines.push(Line::from(Span::styled(
+                    "No Cloud session.",
+                    Style::default().fg(theme::WARN),
+                )));
+                if let Some(error) = &self.cloud_error {
+                    lines.push(Line::from(Span::styled(
+                        error.clone(),
+                        theme::status_error(),
+                    )));
+                }
+                lines.push(Line::from(""));
+                lines.push(Line::from(Span::styled(
+                    "Run `evofast login` to sign in with the browser.",
+                    Style::default().fg(theme::MUTED),
+                )));
+            }
+            frame.render_widget(Paragraph::new(Text::from(lines)), inner);
+            return;
+        }
+
+        let session = self.session.as_ref().expect("checked");
+        let null = serde_json::Value::Null;
+        let balance = self.balance.as_ref().unwrap_or(&null);
+        let usage = self.usage.as_ref().unwrap_or(&null);
+        let totals = &usage["totals"];
+        let window = &usage["window"];
+
+        let display = balance["available_display"]
+            .as_str()
+            .unwrap_or("—")
+            .to_owned();
+        let micros = balance["available_micros"]
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| "—".to_owned());
+        let requests = totals["requests"].as_i64().unwrap_or(0);
+        let succeeded = totals["succeeded"].as_i64().unwrap_or(0);
+        let failed = totals["failed"].as_i64().unwrap_or(0);
+        let in_flight = totals["in_flight"].as_i64().unwrap_or(0);
+        let rate = if requests > 0 {
+            format!("{:.1}%", succeeded as f64 * 100.0 / requests as f64)
+        } else {
+            "—".to_owned()
+        };
+
+        let rows = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(4),
+                Constraint::Length(5),
+                Constraint::Min(6),
+                Constraint::Length(4),
+            ])
+            .split(inner);
+
+        let account = vec![
+            Line::from(vec![
+                Span::styled("ACCOUNT  ", Style::default().fg(theme::DIM)),
+                Span::styled(
+                    session.email.clone(),
+                    Style::default().fg(theme::INK).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    format!("  ·  {}", session.account_name),
+                    Style::default().fg(theme::MUTED),
+                ),
+            ]),
+            Line::from(vec![
+                Span::styled("BALANCE  ", Style::default().fg(theme::DIM)),
+                Span::styled(
+                    display,
+                    Style::default().fg(theme::INK).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    format!(
+                        "  available  ·  {} micros  ·  inference {}",
+                        micros,
+                        if session.paid_inference {
+                            "enabled"
+                        } else {
+                            "disabled"
+                        }
+                    ),
+                    Style::default().fg(theme::MUTED),
+                ),
+            ]),
+            Line::from(vec![
+                Span::styled("WINDOW   ", Style::default().fg(theme::DIM)),
+                Span::styled(
+                    format!(
+                        "{} days  ·  {} → {}",
+                        window["days"].as_i64().unwrap_or(30),
+                        window["start"].as_str().unwrap_or("-"),
+                        window["end"].as_str().unwrap_or("-")
+                    ),
+                    Style::default().fg(theme::MUTED),
+                ),
+            ]),
+            Line::from(vec![
+                Span::styled("SESSION  ", Style::default().fg(theme::DIM)),
+                Span::styled(
+                    "OAuth session  ·  press r to refresh".to_owned(),
+                    Style::default().fg(theme::MUTED),
+                ),
+            ]),
+        ];
+        frame.render_widget(Paragraph::new(Text::from(account)), rows[0]);
+
+        let usage_lines = vec![
+            Line::from(Span::styled(
+                "USAGE",
+                Style::default().fg(theme::DIM).add_modifier(Modifier::BOLD),
+            )),
+            Line::from(vec![
+                Span::styled("REQUESTS  ", Style::default().fg(theme::DIM)),
+                Span::styled(
+                    format!(
+                        "{requests} total  ·  {succeeded} ok  ·  {failed} failed  ·  {in_flight} in flight  ·  {rate}"
+                    ),
+                    Style::default().fg(theme::TEXT),
+                ),
+            ]),
+            Line::from(vec![
+                Span::styled("TOKENS    ", Style::default().fg(theme::DIM)),
+                Span::styled(
+                    format!(
+                        "in {}  ·  out {}  ·  total {}",
+                        json_count(&totals["input_tokens"]),
+                        json_count(&totals["output_tokens"]),
+                        json_count(&totals["total_tokens"])
+                    ),
+                    Style::default().fg(theme::TEXT),
+                ),
+            ]),
+            Line::from(vec![
+                Span::styled("COST      ", Style::default().fg(theme::DIM)),
+                Span::styled(
+                    micros_cost(totals["cost_micros"].as_str()),
+                    Style::default().fg(theme::TEXT),
+                ),
+            ]),
+        ];
+        frame.render_widget(Paragraph::new(Text::from(usage_lines)), rows[1]);
+
+        let models = usage["by_model"].as_array().cloned().unwrap_or_default();
+        if models.is_empty() {
+            frame.render_widget(
+                Paragraph::new(Span::styled(
+                    "No requests recorded in this window.",
+                    Style::default().fg(theme::DIM),
+                )),
+                rows[2],
+            );
+        } else {
+            let table_rows = models.iter().take(7).map(|model| {
+                Row::new(vec![
+                    Cell::from(truncate(model["model"].as_str().unwrap_or("-"), 42)),
+                    Cell::from(model["requests"].as_i64().unwrap_or(0).to_string()),
+                    Cell::from(model["succeeded"].as_i64().unwrap_or(0).to_string()),
+                    Cell::from(model["failed"].as_i64().unwrap_or(0).to_string()),
+                    Cell::from(json_count(&model["recorded_total_tokens"])),
+                ])
+                .style(Style::default().fg(theme::TEXT))
+            });
+            let table = Table::new(
+                table_rows,
+                [
+                    Constraint::Min(24),
+                    Constraint::Length(8),
+                    Constraint::Length(8),
+                    Constraint::Length(8),
+                    Constraint::Length(12),
+                ],
+            )
+            .header(
+                Row::new(["MODEL", "REQ", "OK", "FAIL", "TOKENS"])
+                    .style(Style::default().fg(theme::DIM).add_modifier(Modifier::BOLD)),
+            )
+            .column_spacing(1)
+            .style(Style::default().bg(theme::SURFACE));
+            frame.render_widget(table, rows[2]);
+        }
+
+        let days = usage["by_day"].as_array().cloned().unwrap_or_default();
+        let tail: Vec<&serde_json::Value> = days
+            .iter()
+            .rev()
+            .take(14)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        let max = tail
+            .iter()
+            .map(|day| day["requests"].as_i64().unwrap_or(0))
+            .max()
+            .unwrap_or(0);
+        let bars: String = tail
+            .iter()
+            .map(|day| {
+                let value = day["requests"].as_i64().unwrap_or(0);
+                let index = if max <= 0 {
+                    0
+                } else {
+                    ((value * 7) / max).clamp(0, 7) as usize
+                };
+                ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"][index]
+            })
+            .collect();
+        let labels: String = tail
+            .iter()
+            .enumerate()
+            .map(|(index, day)| {
+                if index % 3 == 0 {
+                    let date = day["date"].as_str().unwrap_or("");
+                    date.get(5..)
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| "  ".to_owned())
+                } else {
+                    "  ".to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        let chart = vec![
+            Line::from(vec![
+                Span::styled("DAILY    ", Style::default().fg(theme::DIM)),
+                Span::styled(bars, Style::default().fg(theme::ACCENT_DEEP)),
+            ]),
+            Line::from(Span::styled(
+                format!("         {labels}"),
+                Style::default().fg(theme::DIM),
+            )),
+            Line::from(Span::styled(
+                "requests per UTC day · 14 days",
+                Style::default().fg(theme::DIM),
+            )),
+        ];
+        frame.render_widget(Paragraph::new(Text::from(chart)), rows[3]);
+    }
+
     fn render_settings(&self, frame: &mut Frame, area: Rect) {
         let block = theme::panel(" SETTINGS ");
         let inner = block.inner(area);
