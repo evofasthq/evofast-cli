@@ -1,3 +1,7 @@
 /target
 *.log
 .DS_Store
+/dist/
+/.npmtest/
+*.tgz
+npm/evofast/node_modules/

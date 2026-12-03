@@ -136,6 +136,36 @@ in `src/logo.rs`; the UI picks the largest that fits its box. `EVOFAST_ASCII=1`
 switches the mark, spinner and pulse to ASCII for consoles without Braille
 coverage.
 
+## Install from npm
+
+```sh
+npm install -g evofast
+npx evofast
+```
+
+The `evofast` package is a launcher. Native binaries ship as optional platform
+packages: `evofast-linux-x64`, `evofast-linux-arm64`, `evofast-darwin-x64`,
+`evofast-darwin-arm64`, and `evofast-win32-x64`. npm installs only the package
+matching the host `os`/`cpu`; no postinstall download or build is required.
+
+## Release
+
+Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`. The workflow:
+
+1. Verifies the tag matches the `evofast-cli` crate version.
+2. Builds Linux x64/arm64 (musl), macOS x64/arm64, and Windows x64.
+3. Packs one binary package per target and the `evofast` launcher.
+4. Publishes platform packages first, then `evofast`, to npm with provenance.
+5. Attaches the raw binaries to the GitHub release.
+
+Required repository secret: `NPM_TOKEN` (an npm automation token). Publishing
+is skipped for a package version that already exists, so a partially failed
+release can be re-run safely.
+
+`.github/workflows/ci.yml` runs on every push and pull request: fmt + clippy on
+Ubuntu, then `cargo test`, a release build, npm package generation, and a
+launcher smoke test on Linux x64/arm64, macOS arm64, and Windows x64.
+
 ## Build
 
 ```sh
@@ -144,6 +174,9 @@ cargo build --release
 ```
 
 The binary is `target/release/evofast` (`evofast.exe` on Windows). Rust 1.85+.
+
+`node scripts/npm-package.mjs --mode all --version 0.1.0 --target x86_64-pc-windows-msvc --binary target/release/evofast.exe --out dist/npm`
+builds the same npm layout locally.
 
 ## Layout
 
@@ -156,6 +189,9 @@ src/tools/        per-CLI adapters (paths, format, build)
 src/tui.rs        Ratatui app, animation, snapshots
 src/logo.rs       Braille/ASCII mark and spinner glyphs
 src/theme.rs      Evofast palette
+npm/evofast/      npm launcher package
+scripts/          npm package generator
+.github/          CI and tag-driven release workflows
 ```
 
 ## Security notes

@@ -1,0 +1,164 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        shell: bash
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "evofast-cli") | .version')
+          if [ -z "$version" ]; then
+            echo "could not read the crate version" >&2
+            exit 1
+          fi
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "tag $GITHUB_REF_NAME does not match Cargo version v$version" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            package: evofast-linux-x64
+            os: ubuntu-24.04
+            cross: true
+            ext: ""
+          - target: aarch64-unknown-linux-musl
+            package: evofast-linux-arm64
+            os: ubuntu-24.04
+            cross: true
+            ext: ""
+          - target: x86_64-apple-darwin
+            package: evofast-darwin-x64
+            os: macos-14
+            cross: false
+            ext: ""
+          - target: aarch64-apple-darwin
+            package: evofast-darwin-arm64
+            os: macos-14
+            cross: false
+            ext: ""
+          - target: x86_64-pc-windows-msvc
+            package: evofast-win32-x64
+            os: windows-2022
+            cross: false
+            ext: ".exe"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Add native target
+        if: matrix.cross == false
+        run: rustup target add ${{ matrix.target }}
+      - uses: taiki-e/install-action@cross
+        if: matrix.cross
+      - name: Build
+        shell: bash
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.cross }}" = "true" ]; then
+            cross build --locked --release --target "${{ matrix.target }}"
+          else
+            cargo build --locked --release --target "${{ matrix.target }}"
+          fi
+          mkdir -p dist/npm dist/tgz dist/release
+          binary="target/${{ matrix.target }}/release/evofast${{ matrix.ext }}"
+          node scripts/npm-package.mjs \
+            --mode platform \
+            --version "${{ needs.prepare.outputs.version }}" \
+            --target "${{ matrix.target }}" \
+            --binary "$binary" \
+            --out dist/npm
+          (cd "dist/npm/${{ matrix.package }}" && npm pack --pack-destination "$GITHUB_WORKSPACE/dist/tgz")
+          cp "$binary" "dist/release/evofast-${{ needs.prepare.outputs.version }}-${{ matrix.target }}${{ matrix.ext }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: |
+            dist/tgz/*.tgz
+            dist/release/*
+          if-no-files-found: error
+
+  publish:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    env:
+      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish platform packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          for package in \
+            evofast-linux-x64 \
+            evofast-linux-arm64 \
+            evofast-darwin-x64 \
+            evofast-darwin-arm64 \
+            evofast-win32-x64
+          do
+            if npm view "${package}@${VERSION}" version >/dev/null 2>&1; then
+              echo "skip ${package}@${VERSION}: already published"
+              continue
+            fi
+            npm publish "dist/tgz/${package}-${VERSION}.tgz" --access public --provenance
+          done
+      - name: Build and publish the launcher
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/npm-package.mjs --mode main --version "$VERSION" --out dist/npm
+          (cd dist/npm/evofast && npm pack --pack-destination "$GITHUB_WORKSPACE/dist/tgz")
+          if npm view "evofast@${VERSION}" version >/dev/null 2>&1; then
+            echo "skip evofast@${VERSION}: already published"
+          else
+            npm publish "dist/tgz/evofast-${VERSION}.tgz" --access public --provenance
+          fi
+      - name: Create or update the GitHub release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/release/* --clobber
+          else
+            gh release create "$TAG" dist/release/* \
+              --title "evofast $TAG" \
+              --generate-notes
+          fi

@@ -1,0 +1,91 @@
+name: ci
+
+on:
+  push:
+    branches: ["master", "main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --locked
+
+  build:
+    name: build ${{ matrix.npm_target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            npm_target: x86_64-unknown-linux-gnu
+            package: evofast-linux-x64
+            ext: ""
+          - os: ubuntu-24.04-arm
+            npm_target: aarch64-unknown-linux-gnu
+            package: evofast-linux-arm64
+            ext: ""
+          - os: macos-14
+            npm_target: aarch64-apple-darwin
+            package: evofast-darwin-arm64
+            ext: ""
+          - os: windows-2022
+            npm_target: x86_64-pc-windows-msvc
+            package: evofast-win32-x64
+            ext: ".exe"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.npm_target }}
+      - name: Test
+        run: cargo test --locked
+      - name: Build release binary
+        run: cargo build --locked --release
+      - name: Package npm layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(cargo metadata --no-deps --format-version 1 | node -e "
+            let s = '';
+            process.stdin.on('data', d => s += d).on('end', () => {
+              const packages = JSON.parse(s).packages;
+              process.stdout.write(packages.find(p => p.name === 'evofast-cli').version);
+            });
+          ")
+          node scripts/npm-package.mjs \
+            --mode platform \
+            --version "$version" \
+            --target "${{ matrix.npm_target }}" \
+            --binary "target/release/evofast${{ matrix.ext }}" \
+            --out dist/npm
+          (cd "dist/npm/${{ matrix.package }}" && npm pack --pack-destination "$GITHUB_WORKSPACE/dist")
+      - name: Smoke-test the launcher
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p npm/evofast/node_modules
+          cp -R "dist/npm/${{ matrix.package }}" npm/evofast/node_modules/
+          node npm/evofast/bin/evofast.js --version
+          rm -rf npm/evofast/node_modules

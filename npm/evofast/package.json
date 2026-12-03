@@ -1,0 +1,31 @@
+{
+  "name": "evofast",
+  "version": "0.1.0",
+  "description": "Evofast CLI: configure coding agents and inspect Cloud usage",
+  "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/evofast/evofast-cli.git"
+  },
+  "bin": {
+    "evofast": "bin/evofast.js"
+  },
+  "files": [
+    "bin",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "optionalDependencies": {
+    "evofast-linux-x64": "0.1.0",
+    "evofast-linux-arm64": "0.1.0",
+    "evofast-darwin-x64": "0.1.0",
+    "evofast-darwin-arm64": "0.1.0",
+    "evofast-win32-x64": "0.1.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}
