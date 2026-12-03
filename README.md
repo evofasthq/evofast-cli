@@ -15,6 +15,7 @@ evofast login           # browser OIDC via Evofast Auth and Cloud
 evofast session         # Cloud account behind the OAuth session
 evofast keys list       # Cloud API keys (create, revoke)
 evofast balance         # Cloud credit balance
+evofast usage --days 30 # requests, tokens, cost, and top models
 evofast models          # catalogue from GET /v1/models + public pricing
 evofast setup claude --model evofast-coder --role sonnet=evofast-coder
 evofast status
@@ -71,6 +72,7 @@ what setup wrote; the backup is retained otherwise.
 | `GET|POST /api/v1/keys` | List or create Cloud API keys |
 | `POST /api/v1/keys/{id}/revoke` | Revoke a key |
 | `GET /api/v1/billing/topup/balance` | USD credit balance |
+| `GET /api/v1/usage/overview?days=30` | Request, token, and settled-cost usage |
 
 The default base URL is `https://cloud.evofast.net/v1`. HTTPS is required;
 plain HTTP is accepted only for loopback during development. The key is sent
@@ -100,7 +102,7 @@ writing it to disk.
 The interface is a full-screen dark Ratatui app: a charcoal surface with a
 white signal accent (no green wash; only status amber and red carry hue), a
 travelling accent rail, an animated Braille mark, and a 12 fps tick. Screens:
-Dashboard, Setup, CLIs, Models, Settings, Keys. The model catalogue is one
+Dashboard, Setup, CLIs, Models, Cloud, Settings, Keys. The model catalogue is one
 full-width table with the selected model's limits, price and modalities in a
 detail strip underneath, so columns never collide on narrow terminals.
 
@@ -110,12 +112,12 @@ for arrow-key navigation.
 | Key | Action |
 | --- | --- |
 | `Tab` | Move focus between sidebar and content |
-| `1`–`6` | Jump to a screen |
+| `1`–`7` | Jump to a screen |
 | `?` | Open the keymap |
 | `↑ ↓` / `j k` | Move in lists; on the Dashboard, cycle screens |
 | `Enter` | Select / confirm |
 | `Esc` | Back |
-| `s` / `t` / `m` | Dashboard shortcuts: setup, CLIs, models |
+| `s` / `t` / `m` / `c` | Dashboard shortcuts: setup, CLIs, models, Cloud |
 | `/` | Filter the model list |
 | `← →` / space | Assign or clear a model role |
 | `r` | Refresh models, or restore a CLI |

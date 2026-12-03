@@ -37,17 +37,19 @@ enum Screen {
     Setup,
     Tools,
     Models,
+    Cloud,
     Settings,
     Help,
 }
 
 impl Screen {
-    fn all() -> [Screen; 6] {
+    fn all() -> [Screen; 7] {
         [
             Screen::Dashboard,
             Screen::Setup,
             Screen::Tools,
             Screen::Models,
+            Screen::Cloud,
             Screen::Settings,
             Screen::Help,
         ]
@@ -59,6 +61,7 @@ impl Screen {
             Screen::Setup => "Setup",
             Screen::Tools => "CLIs",
             Screen::Models => "Models",
+            Screen::Cloud => "Cloud",
             Screen::Settings => "Settings",
             Screen::Help => "Keys",
         }
@@ -70,6 +73,7 @@ impl Screen {
             Screen::Setup => "✦",
             Screen::Tools => "⌘",
             Screen::Models => "▤",
+            Screen::Cloud => "◎",
             Screen::Settings => "⚙",
             Screen::Help => "?",
         }
@@ -133,9 +137,15 @@ impl SetupState {
     }
 }
 
+struct CloudSnapshot {
+    session: SessionInfo,
+    balance: serde_json::Value,
+    usage: serde_json::Value,
+}
+
 enum Msg {
     Models(Result<Vec<ModelInfo>, String>),
-    Session(Result<SessionInfo, String>),
+    Cloud(Result<CloudSnapshot, String>),
     Setup(Result<SetupOutcome, String>),
     Restored(Result<RestoreOutcome, String>),
 }
@@ -150,6 +160,10 @@ pub struct App {
     models_loading: bool,
     models_error: Option<String>,
     session: Option<SessionInfo>,
+    balance: Option<serde_json::Value>,
+    usage: Option<serde_json::Value>,
+    cloud_loading: bool,
+    cloud_error: Option<String>,
     pending_key: Option<String>,
     setup: SetupState,
     tool_idx: usize,
@@ -182,6 +196,10 @@ impl App {
             models_loading: false,
             models_error: None,
             session: None,
+            balance: None,
+            usage: None,
+            cloud_loading: false,
+            cloud_error: None,
             pending_key: None,
             setup: SetupState::new(store.api_key.as_deref()),
             tool_idx: 0,
@@ -202,7 +220,7 @@ impl App {
             app.request_models();
         }
         if autoload && app.store.session_token.is_some() {
-            app.request_session();
+            app.request_cloud();
         }
         app
     }
@@ -341,15 +359,24 @@ impl App {
                     }
                 }
             }
-            Msg::Session(result) => match result {
-                Ok(session) => {
-                    self.session = Some(session);
+            Msg::Cloud(result) => {
+                self.cloud_loading = false;
+                match result {
+                    Ok(snapshot) => {
+                        self.session = Some(snapshot.session);
+                        self.balance = Some(snapshot.balance);
+                        self.usage = Some(snapshot.usage);
+                        self.cloud_error = None;
+                    }
+                    Err(error) => {
+                        self.session = None;
+                        self.balance = None;
+                        self.usage = None;
+                        self.cloud_error = Some(error.clone());
+                        self.set_status(error, StatusKind::Error);
+                    }
                 }
-                Err(error) => {
-                    self.session = None;
-                    self.set_status(error, StatusKind::Error);
-                }
-            },
+            }
             Msg::Restored(result) => {
                 self.refresh_tools();
                 match result {
@@ -371,19 +398,29 @@ impl App {
         }
     }
 
-    fn request_session(&mut self) {
+    fn request_cloud(&mut self) {
         let Some(token) = self.store.session_token.clone() else {
             return;
         };
         let Ok(origin) = crate::cloud::origin_for(&self.store.base_url) else {
             return;
         };
+        self.cloud_loading = true;
         let tx = self.tx.clone();
         thread::spawn(move || {
-            let result = CloudSession::new(&origin, &token)
-                .and_then(|client| client.session())
-                .map_err(|error| format!("{error:#}"));
-            let _ = tx.send(Msg::Session(result));
+            let result = (|| {
+                let client = CloudSession::new(&origin, &token)?;
+                let session = client.session()?;
+                let balance = client.balance().unwrap_or(serde_json::Value::Null);
+                let usage = client.usage(30).unwrap_or(serde_json::Value::Null);
+                Ok::<CloudSnapshot, anyhow::Error>(CloudSnapshot {
+                    session,
+                    balance,
+                    usage,
+                })
+            })()
+            .map_err(|error| format!("{error:#}"));
+            let _ = tx.send(Msg::Cloud(result));
         });
     }
 
@@ -641,6 +678,7 @@ impl App {
             Screen::Setup => self.handle_setup_key(key),
             Screen::Tools => self.handle_tools_key(key),
             Screen::Models => self.handle_models_key(key),
+            Screen::Cloud => self.handle_cloud_key(key),
             Screen::Settings => self.handle_settings_key(key),
             Screen::Help => {
                 if key.code == KeyCode::Esc {
@@ -814,6 +852,14 @@ impl App {
         }
     }
 
+    fn handle_cloud_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Char('r') => self.request_cloud(),
+            KeyCode::Esc => self.focus = Focus::Sidebar,
+            _ => {}
+        }
+    }
+
     fn handle_settings_key(&mut self, key: KeyEvent) {
         match key.code {
             KeyCode::Char('e') => {
@@ -910,6 +956,7 @@ impl App {
             Screen::Setup => self.render_setup(frame, body[1]),
             Screen::Tools => self.render_tools(frame, body[1]),
             Screen::Models => self.render_models(frame, body[1]),
+            Screen::Cloud => self.render_cloud(frame, body[1]),
             Screen::Settings => self.render_settings(frame, body[1]),
             Screen::Help => self.render_help(frame, body[1]),
         }
@@ -1078,7 +1125,7 @@ impl App {
             Style::default().fg(theme::DIM),
         ))));
         items.push(ListItem::new(Line::from(Span::styled(
-            " 1-6  jump",
+            " 1-7  jump",
             Style::default().fg(theme::DIM),
         ))));
         items.push(ListItem::new(Line::from(Span::styled(
@@ -1906,7 +1953,7 @@ impl App {
         frame.render_widget(block, area);
         let keys = [
             ("tab", "focus sidebar / content"),
-            ("1-6", "jump directly to a screen"),
+            ("1-7", "jump directly to a screen"),
             ("?", "open this keymap"),
             ("↑ ↓ / j k", "move in a list"),
             ("enter", "open, select, or confirm"),
@@ -1984,10 +2031,11 @@ impl App {
 
     fn render_footer(&self, frame: &mut Frame, area: Rect) {
         let hints = match self.screen {
-            Screen::Dashboard => " s setup   t CLIs   m models   r refresh   q quit",
+            Screen::Dashboard => " s setup   t CLIs   m models   c Cloud   r refresh   q quit",
             Screen::Setup => " enter next   ←→ roles   esc back   q quit",
             Screen::Tools => " enter configure   r restore   R refresh   esc back",
             Screen::Models => " / filter   r refresh   esc back   q quit",
+            Screen::Cloud => " r refresh   q quit",
             Screen::Settings => " e base URL   k key   l verify   x forget   q quit",
             Screen::Help => " esc back   q quit",
         };
@@ -2071,6 +2119,20 @@ fn money(value: Option<f64>) -> String {
     value
         .map(|value| format!("${value:.2}"))
         .unwrap_or_else(|| "—".to_owned())
+}
+
+fn json_count(value: &serde_json::Value) -> String {
+    value
+        .as_i64()
+        .map(|value| count(value.max(0) as u64))
+        .unwrap_or_else(|| "—".to_owned())
+}
+
+fn micros_cost(value: Option<&str>) -> String {
+    value
+        .and_then(|value| value.parse::<u64>().ok())
+        .map(|micros| format!("${:.2} settled", micros as f64 / 1_000_000.0))
+        .unwrap_or_else(|| "no settlement".to_owned())
 }
 
 fn count(value: u64) -> String {
@@ -2248,6 +2310,38 @@ pub fn snapshot(screen: Option<&str>) -> Result<()> {
         "models" => {
             app.screen = Screen::Models;
             app.focus = Focus::Content;
+        }
+        "cloud" => {
+            app.screen = Screen::Cloud;
+            app.focus = Focus::Content;
+            app.session = Some(SessionInfo {
+                user_id: "user-demo".to_owned(),
+                email: "dev@evofast.net".to_owned(),
+                account_id: "acct-demo".to_owned(),
+                account_name: "Evofast Dev".to_owned(),
+                paid_inference: true,
+            });
+            app.balance = Some(serde_json::json!({
+                "available_display": "$24.50",
+                "available_micros": "24500000"
+            }));
+            app.usage = Some(serde_json::json!({
+                "window": {"days": 30, "start": "2026-11-04T00:00:00Z", "end": "2026-12-04T00:00:00Z"},
+                "totals": {"requests": 1284, "succeeded": 1241, "failed": 39, "in_flight": 4, "input_tokens": 18240000, "output_tokens": 3100000, "total_tokens": 21340000, "cost_micros": "18420000"},
+                "by_model": [
+                    {"model": "deepseek-v4.1-flash-1017", "requests": 702, "succeeded": 690, "failed": 12, "in_flight": 0, "recorded_total_tokens": 9100000},
+                    {"model": "gpt-6-luna", "requests": 301, "succeeded": 288, "failed": 13, "in_flight": 0, "recorded_total_tokens": 6200000},
+                    {"model": "claude-sonnet-5", "requests": 181, "succeeded": 173, "failed": 8, "in_flight": 0, "recorded_total_tokens": 3900000},
+                    {"model": "gemini-3.5-pro", "requests": 100, "succeeded": 90, "failed": 6, "in_flight": 4, "recorded_total_tokens": 2100000}
+                ],
+                "by_day": [
+                    {"date":"2026-11-21","requests":41},{"date":"2026-11-22","requests":58},{"date":"2026-11-23","requests":89},
+                    {"date":"2026-11-24","requests":102},{"date":"2026-11-25","requests":76},{"date":"2026-11-26","requests":120},
+                    {"date":"2026-11-27","requests":95},{"date":"2026-11-28","requests":64},{"date":"2026-11-29","requests":71},
+                    {"date":"2026-11-30","requests":112},{"date":"2026-12-01","requests":143},{"date":"2026-12-02","requests":131},
+                    {"date":"2026-12-03","requests":98},{"date":"2026-12-04","requests":84}
+                ]
+            }));
         }
         "settings" => {
             app.screen = Screen::Settings;
@@ -2460,6 +2554,39 @@ mod tests {
             break;
         }
         assert!(checked);
+    }
+
+    #[test]
+    fn cloud_screen_renders_balance_and_usage() {
+        let mut app = app();
+        app.screen = Screen::Cloud;
+        app.focus = Focus::Content;
+        app.session = Some(SessionInfo {
+            user_id: "user-1".to_owned(),
+            email: "dev@evofast.net".to_owned(),
+            account_id: "acct-1".to_owned(),
+            account_name: "Evofast Dev".to_owned(),
+            paid_inference: true,
+        });
+        app.balance = Some(serde_json::json!({
+            "available_display": "$2.50",
+            "available_micros": "2500000"
+        }));
+        app.usage = Some(serde_json::json!({
+            "window": {"days": 30, "start": "2026-11-01T00:00:00Z", "end": "2026-12-01T00:00:00Z"},
+            "totals": {
+                "requests": 120, "succeeded": 110, "failed": 8, "in_flight": 2,
+                "input_tokens": 1000000, "output_tokens": 250000, "total_tokens": 1250000,
+                "cost_micros": "1230000"
+            },
+            "by_model": [{"model": "evofast-coder", "requests": 80, "succeeded": 78, "failed": 2, "in_flight": 0, "recorded_total_tokens": 900000}],
+            "by_day": [{"date": "2026-11-30", "requests": 10}, {"date": "2026-11-31", "requests": 20}]
+        }));
+        let output = render(&app);
+        assert!(output.contains("dev@evofast.net"));
+        assert!(output.contains(".50"));
+        assert!(output.contains("120 total"));
+        assert!(output.contains("evofast-coder"));
     }
 
     #[test]

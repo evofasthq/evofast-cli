@@ -44,7 +44,7 @@ enum Command {
         /// Print one 120x40 frame and exit instead of taking over the terminal.
         #[arg(long, hide = true)]
         snapshot: bool,
-        /// Screen to render with --snapshot: dashboard, setup, tools, models, settings, help.
+        /// Screen to render with --snapshot: dashboard, setup, tools, models, cloud, settings, help.
         #[arg(long, hide = true)]
         screen: Option<String>,
     },
@@ -74,6 +74,14 @@ enum Command {
     },
     /// Show the Cloud USD credit balance.
     Balance {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show Cloud request, token, and cost usage.
+    Usage {
+        /// Window in days (1-90).
+        #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u32).range(1..=90))]
+        days: u32,
         #[arg(long)]
         json: bool,
     },
@@ -176,6 +184,7 @@ fn run() -> Result<()> {
         Command::Session { json } => session(json),
         Command::Keys { action } => keys(action),
         Command::Balance { json } => balance(json),
+        Command::Usage { days, json } => usage(days, json),
         Command::Models { filter, json } => models(filter, json),
         Command::Status { json } => status(json),
         Command::Setup {
@@ -442,6 +451,75 @@ fn balance(json: bool) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&value)?);
     }
     Ok(())
+}
+
+fn usage(days: u32, json: bool) -> Result<()> {
+    let store = Store::load()?;
+    let value = cloud_client(&store)?.usage(days)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&value)?);
+        return Ok(());
+    }
+    let window = &value["window"];
+    let totals = &value["totals"];
+    let requests = totals["requests"].as_i64().unwrap_or(0);
+    let succeeded = totals["succeeded"].as_i64().unwrap_or(0);
+    let failed = totals["failed"].as_i64().unwrap_or(0);
+    let in_flight = totals["in_flight"].as_i64().unwrap_or(0);
+    let rate = if requests > 0 {
+        format!("{:.1}%", succeeded as f64 * 100.0 / requests as f64)
+    } else {
+        "—".to_owned()
+    };
+    println!(
+        "window    {} days  {} → {}",
+        window["days"].as_i64().unwrap_or(days as i64),
+        window["start"].as_str().unwrap_or("-"),
+        window["end"].as_str().unwrap_or("-")
+    );
+    println!(
+        "requests  {requests} total · {succeeded} ok · {failed} failed · {in_flight} in flight · {rate}"
+    );
+    println!(
+        "tokens    in {} · out {} · total {}",
+        tokens_label(&totals["input_tokens"]),
+        tokens_label(&totals["output_tokens"]),
+        tokens_label(&totals["total_tokens"])
+    );
+    println!("cost      {}", micros_label(totals["cost_micros"].as_str()));
+    let models = value["by_model"].as_array().cloned().unwrap_or_default();
+    if !models.is_empty() {
+        println!();
+        println!(
+            "{:<40} {:>8} {:>8} {:>8} {:>10}",
+            "MODEL", "REQ", "OK", "FAIL", "TOKENS"
+        );
+        for model in models {
+            println!(
+                "{:<40} {:>8} {:>8} {:>8} {:>10}",
+                truncate_text(model["model"].as_str().unwrap_or("-"), 40),
+                model["requests"].as_i64().unwrap_or(0),
+                model["succeeded"].as_i64().unwrap_or(0),
+                model["failed"].as_i64().unwrap_or(0),
+                tokens_label(&model["recorded_total_tokens"])
+            );
+        }
+    }
+    Ok(())
+}
+
+fn tokens_label(value: &serde_json::Value) -> String {
+    value
+        .as_i64()
+        .map(|value| value.to_string())
+        .unwrap_or_else(|| "unavailable".to_owned())
+}
+
+fn micros_label(value: Option<&str>) -> String {
+    value
+        .and_then(|value| value.parse::<u64>().ok())
+        .map(|micros| format!("${:.2}", micros as f64 / 1_000_000.0))
+        .unwrap_or_else(|| "no settlement".to_owned())
 }
 
 fn now_rfc3339() -> String {
