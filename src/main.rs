@@ -24,7 +24,7 @@ use crate::tools::ToolKind;
     name = "evofast",
     version,
     about = "Evofast terminal console and coding-CLI configuration manager",
-    long_about = "Configure Claude Code, OpenCode, Codex, Oh My Pi, Kilo and Pi to use Evofast \
+    long_about = "Configure Claude Code, OpenCode, Codex, Oh My Pi, Hermes, OpenClaw, Kilo and Pi to use Evofast \
                   inference, inspect the model catalogue, and keep a byte-exact backup for restore.\n\n\
                   Run without a subcommand for the animated Ratatui interface."
 )]
@@ -71,7 +71,7 @@ enum Command {
     },
     /// Configure a coding CLI to use Evofast.
     Setup {
-        /// claude, opencode, codex, omp, kilo, or pi.
+        /// claude, opencode, codex, omp, hermes, openclaw, kilo, or pi.
         tool: String,
         /// Default model id. Required for noninteractive setup.
         #[arg(long)]

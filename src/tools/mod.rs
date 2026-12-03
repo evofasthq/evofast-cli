@@ -9,8 +9,10 @@ use crate::model::{ModelInfo, Settings};
 
 pub mod claude;
 pub mod codex;
+pub mod hermes;
 pub mod kilo;
 pub mod omp;
+pub mod openclaw;
 pub mod opencode;
 pub mod pi;
 
@@ -52,15 +54,19 @@ pub enum ToolKind {
     OpenCode,
     Codex,
     Omp,
+    Hermes,
+    OpenClaw,
     Kilo,
     Pi,
 }
 
-pub const ALL: [ToolKind; 6] = [
+pub const ALL: [ToolKind; 8] = [
     ToolKind::Claude,
     ToolKind::OpenCode,
     ToolKind::Codex,
     ToolKind::Omp,
+    ToolKind::Hermes,
+    ToolKind::OpenClaw,
     ToolKind::Kilo,
     ToolKind::Pi,
 ];
@@ -72,9 +78,13 @@ impl ToolKind {
             "opencode" => Ok(Self::OpenCode),
             "codex" => Ok(Self::Codex),
             "omp" | "oh-my-pi" => Ok(Self::Omp),
+            "hermes" => Ok(Self::Hermes),
+            "openclaw" => Ok(Self::OpenClaw),
             "kilo" => Ok(Self::Kilo),
             "pi" => Ok(Self::Pi),
-            _ => bail!("Unknown CLI: {id}. Known CLIs: claude, opencode, codex, omp, kilo, pi."),
+            _ => bail!(
+                "Unknown CLI: {id}. Known CLIs: claude, opencode, codex, omp, hermes, openclaw, kilo, pi."
+            ),
         }
     }
 
@@ -84,6 +94,8 @@ impl ToolKind {
             Self::OpenCode => "opencode",
             Self::Codex => "codex",
             Self::Omp => "omp",
+            Self::Hermes => "hermes",
+            Self::OpenClaw => "openclaw",
             Self::Kilo => "kilo",
             Self::Pi => "pi",
         }
@@ -95,6 +107,8 @@ impl ToolKind {
             Self::OpenCode => "OpenCode",
             Self::Codex => "Codex CLI",
             Self::Omp => "Oh My Pi",
+            Self::Hermes => "Hermes",
+            Self::OpenClaw => "OpenClaw",
             Self::Kilo => "Kilo Code",
             Self::Pi => "Pi",
         }
@@ -116,6 +130,20 @@ impl ToolKind {
             Self::Omp => &[
                 "smol", "slow", "vision", "plan", "designer", "commit", "tiny", "task", "advisor",
             ],
+            Self::Hermes => &[
+                "approval",
+                "compression",
+                "curator",
+                "kanban_decomposer",
+                "mcp",
+                "profile_describer",
+                "review",
+                "title_generation",
+                "triage_specifier",
+                "vision",
+                "voice",
+            ],
+            Self::OpenClaw => &["utility", "image", "pdf"],
             Self::Kilo => &["code", "ask", "plan", "debug", "general", "explore"],
             Self::Pi => &[],
         }
@@ -127,6 +155,8 @@ impl ToolKind {
             Self::OpenCode => opencode::paths(),
             Self::Codex => codex::paths(),
             Self::Omp => omp::paths(),
+            Self::Hermes => hermes::paths(),
+            Self::OpenClaw => openclaw::paths(),
             Self::Kilo => kilo::paths(),
             Self::Pi => pi::paths(),
         }
@@ -138,6 +168,8 @@ impl ToolKind {
             Self::OpenCode => opencode::format(index),
             Self::Codex => codex::format(index),
             Self::Omp => omp::format(index),
+            Self::Hermes => hermes::format(index),
+            Self::OpenClaw => openclaw::format(index),
             Self::Kilo => kilo::format(index),
             Self::Pi => pi::format(index),
         }
@@ -155,6 +187,8 @@ impl ToolKind {
             Self::OpenCode => opencode::build(index, original, settings),
             Self::Codex => codex::build(index, original, settings),
             Self::Omp => omp::build(index, original, settings),
+            Self::Hermes => hermes::build(index, original, settings),
+            Self::OpenClaw => openclaw::build(index, original, settings),
             Self::Kilo => kilo::build(index, original, settings),
             Self::Pi => pi::build(index, original, settings),
         }
@@ -191,6 +225,19 @@ pub fn ensure_object<'a>(
         .as_object_mut()
         .ok_or_else(|| anyhow::anyhow!("Expected {location} to be an object."))?;
     let entry = object
+        .entry(key.to_owned())
+        .or_insert_with(|| Value::Object(Map::new()));
+    entry
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("Expected {location}.{key} to be an object."))
+}
+
+pub fn ensure_child<'a>(
+    parent: &'a mut Map<String, Value>,
+    key: &str,
+    location: &str,
+) -> Result<&'a mut Map<String, Value>> {
+    let entry = parent
         .entry(key.to_owned())
         .or_insert_with(|| Value::Object(Map::new()));
     entry

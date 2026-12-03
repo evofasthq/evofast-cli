@@ -36,11 +36,14 @@ Every managed CLI gets the same treatment:
 | OpenCode | `opencode` | OpenAI Chat Completions | `~/.config/opencode/opencode.json` |
 | Codex CLI | `codex` | OpenAI Responses | `~/.codex/config.toml` |
 | Oh My Pi | `omp` | OpenAI Chat Completions | `~/.omp/agent/models.yml`, `config.yml` |
+| Hermes | `hermes` | OpenAI Chat Completions | Windows: `%LOCALAPPDATA%\hermes\config.yaml`; else `~/.hermes/config.yaml` |
+| OpenClaw | `openclaw` | OpenAI Chat Completions | `~/.openclaw/openclaw.json` (strict JSON) |
 | Kilo Code | `kilo` | OpenAI Chat Completions | `~/.config/kilo/kilo.json` |
 | Pi | `pi` | OpenAI Chat Completions | `~/.pi/agent/models.json`, `settings.json` |
 
 Environment overrides supported by the upstream tools are honoured
-(`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `OPENCODE_CONFIG`, `OMP_AGENT_DIR`, `PI_CODING_AGENT_DIR`, …).
+(`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `OPENCODE_CONFIG`, `OMP_AGENT_DIR`,
+`HERMES_HOME`, `OPENCLAW_CONFIG_PATH`, `PI_CODING_AGENT_DIR`, …).
 A tool whose configuration format cannot be rewritten safely (JSONC, custom
 precedence sources, legacy files) is refused with a manual-configuration
 message instead of being silently converted.

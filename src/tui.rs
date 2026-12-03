@@ -1167,7 +1167,7 @@ impl App {
                         status
                             .config_paths
                             .first()
-                            .map(|path| path.display().to_string())
+                            .map(|path| truncate(&path.display().to_string(), 44))
                             .unwrap_or_default()
                     ),
                     Style::default().fg(theme::DIM),
