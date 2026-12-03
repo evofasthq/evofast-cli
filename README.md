@@ -69,7 +69,7 @@ what setup wrote; the backup is retained otherwise.
 | `GET {base}/models` | Models available to the API key (`Authorization: Bearer evf_sk_…`) |
 | `GET {origin}/api/v1/models/pricing` | Public USD prices and catalog metadata, merged into the list |
 | `GET /api/v1/session` | Cloud account behind the OAuth session |
-| `GET|POST /api/v1/keys` | List or create Cloud API keys |
+| `GET /api/v1/keys`, `POST /api/v1/keys` | List or create Cloud API keys |
 | `POST /api/v1/keys/{id}/revoke` | Revoke a key |
 | `GET /api/v1/billing/topup/balance` | USD credit balance |
 | `GET /api/v1/usage/overview?days=30` | Request, token, and settled-cost usage |
